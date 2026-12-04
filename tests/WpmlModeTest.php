@@ -40,10 +40,14 @@ final class WpmlModeTest extends TestCase {
             'status'    => 'draft',
             'title'     => 'The original',
             'content'   => '<p>Original body.</p>',
+            'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
         ];
-        return CadenceContentRequest::run($body, static fn (string $c): bool => true, null, null,
+        $r = CadenceContentRequest::run($body, static fn (string $c): bool => true, null, null,
             CadenceAttest::KEY_ID,
             CadenceAttest::header('/content', CadenceAttest::fields('/content', $body), CadenceAttest::KEY_ID));
+        // The publish's spend is setup: the query log is the rewrite's own.
+        $GLOBALS['wpdb']->log = [];
+        return $r;
     }
 
     private function replace(array $published): array {

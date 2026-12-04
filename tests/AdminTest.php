@@ -620,4 +620,27 @@ final class AdminTest extends TestCase {
             $this->assertStringNotContainsString("\u{2014}", $said, $code);
         }
     }
+
+    /**
+     * THE WARNING SAYS WHEN THE EXEMPTION LAPSES, and once it has, that an
+     * unsigned request is now refused: an operator reading "publishes WITHOUT
+     * a signature" on a lapsed flag would be told the opposite of the truth.
+     */
+    public function test_the_unsigned_warning_shows_the_expiry_and_says_when_it_has_passed(): void {
+        $key = CadenceKey::issue('tenant-a', ['content.publish'], 7);
+        $this->post(['do' => 'unsigned_on', 'id' => $key['id']]);
+        $expires = CadenceKey::unsigned_ok($key['id'])['expires_at'];
+        $html = $this->render();
+        $this->assertStringContainsString('; it expires ' . date('Y-m-d H:i', $expires), $html);
+        $this->assertStringNotContainsString('EXPIRED', $html);
+
+        $keys = get_option(CadenceKey::OPTION, []);
+        $lapsed = time() - 60;
+        $keys[$key['id']]['unsigned_ok']['expires_at'] = $lapsed;
+        update_option(CadenceKey::OPTION, $keys);
+        $html = $this->render();
+        $this->assertStringContainsString('; it EXPIRED ' . date('Y-m-d H:i', $lapsed)
+            . ' and an unsigned request is now refused', $html);
+        $this->assertStringNotContainsString('; it expires ', $html);
+    }
 }

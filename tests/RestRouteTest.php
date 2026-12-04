@@ -29,6 +29,7 @@ final class RestRouteTest extends TestCase {
             'create_group' => true,
             'source' => $post($ids[0], 0),
             'translations' => array_map($post, array_slice($ids, 1), range(1, max(1, count($ids) - 1))),
+            'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
         ];
     }
 
@@ -128,7 +129,9 @@ final class RestRouteTest extends TestCase {
             CadenceAdoptRequest::RELEASE_REFUSAL_CODES,
             CadenceReadRequest::REFUSAL_CODES,
             CadenceReslugRequest::REFUSAL_CODES,
-            CadenceDeleteRequest::REFUSAL_CODES
+            CadenceDeleteRequest::REFUSAL_CODES,
+            // The one refusal the route answers itself, before any writer runs.
+            ['https_required']
         );
         $this->assertNotEmpty($published);
         foreach ($published as $code) {
@@ -431,5 +434,37 @@ final class RestRouteTest extends TestCase {
         $this->assertSame('4.2.0', $r['body']['wpml_version']);
         $r = CadenceRestRoute::respond(['ok' => false, 'code' => 'wpml_unavailable', 'reason' => 'x']);
         $this->assertArrayNotHasKey('wpml_version', $r['body']);
+    }
+
+    /**
+     * A CADENCE ROUTE OVER PLAIN HTTP IS REFUSED BEFORE IT RUNS: a key and a
+     * body sent in clear text are a key and a body anyone on the path holds.
+     */
+    public function test_a_cadence_route_over_plain_http_answers_https_required(): void {
+        WpStub::reset();
+        WpStub::$ssl = false;
+        foreach (['/cadence/v1/content', '/cadence/v1/translation-group', '/cadence/v1/content/read'] as $route) {
+            $request = new WP_REST_Request(null);
+            $request->route = $route;
+            $r = CadenceRestRoute::https_refusal($request);
+            $this->assertInstanceOf(WP_REST_Response::class, $r, $route);
+            $this->assertSame(403, $r->get_status(), $route);
+            $this->assertSame('https_required', $r->get_data()['code'], $route);
+            $this->assertFalse($r->get_data()['ok'], $route);
+        }
+    }
+
+    /** THE TWINS: another namespace over HTTP, and a Cadence route over HTTPS, pass through. */
+    public function test_another_route_or_https_is_not_refused(): void {
+        WpStub::reset();
+        WpStub::$ssl = false;
+        foreach (['/wp/v2/posts', '/cadence/v2/content', '/cadence'] as $route) {
+            $request = new WP_REST_Request(null);
+            $request->route = $route;
+            $this->assertNull(CadenceRestRoute::https_refusal($request), $route);
+        }
+        WpStub::$ssl = true;
+        $request = new WP_REST_Request(null);
+        $this->assertNull(CadenceRestRoute::https_refusal($request));
     }
 }

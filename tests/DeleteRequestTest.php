@@ -263,4 +263,26 @@ final class DeleteRequestTest extends TestCase {
         $this->assertSame('draft', WpStub::$posts[self::ID]['post_status']);
         $this->assertNotSame([], $GLOBALS['wpdb']->statements('ROLLBACK'));
     }
+
+    /**
+     * A DRAFT RESTORED FROM THE TRASH IS NOT RE-TRASHED BY A REPLAY. The same
+     * signed body a second time is `request_spent`; its twin, the delete
+     * re-signed with a fresh `issued_at`, trashes the draft again.
+     */
+    #[Group('wpml')]
+    public function test_the_same_signed_delete_twice_is_spent_and_trashes_nothing(): void {
+        $body = $this->body(['issued_at' => CadenceAttest::issued_at()]);
+        $this->assertTrue($this->delete($body)['ok']);
+        WpStub::$trashed = [];
+        WpStub::$posts[self::ID]['post_status'] = 'draft';   // an editor restored it
+
+        $r = $this->delete($body);
+        $this->assertRefused(CadenceAttestation::SPENT_CODE, $r);
+        $this->assertSame(409, CadenceRestRoute::respond($r)['status']);
+        $this->assertSame('draft', WpStub::$posts[self::ID]['post_status']);
+
+        $twin = $this->delete($this->body(['issued_at' => CadenceAttest::issued_at()]));
+        $this->assertTrue($twin['ok'], $twin['reason'] ?? '');
+        $this->assertSame([self::ID], WpStub::$trashed);
+    }
 }

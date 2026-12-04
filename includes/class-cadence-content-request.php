@@ -87,7 +87,8 @@ final class CadenceContentRequest {
     public const REFUSAL_CODES = ['bad_request', self::STATUS_REFUSAL, 'capability_mismatch',
                                  'unsupported_language', 'post_type_out_of_scope',
                                  'existing_post_type_out_of_scope', 'insert_failed',
-                                 CadenceAttestation::CODE,
+                                 CadenceAttestation::CODE, 'publish_wrong_site', 'publish_expired',
+                                 CadenceAttestation::SPENT_CODE, 'spend_failed',
                                  CadenceWpmlMode::ON, CadenceWpmlMode::UNKNOWN];
 
     /**
@@ -173,6 +174,12 @@ final class CadenceContentRequest {
             return ['ok' => false, 'code' => $attested['code'],
                     'reason' => $attested['reason'],
                     'attestation_branch' => $attested['branch']];
+        }
+        // WHICH SITE, WHEN, AND ONCE: signed (or, on an exempt key, sent), so a
+        // captured body neither serves on another site nor again later.
+        $refused = self::admit($fields);
+        if ($refused !== null) {
+            return $refused;
         }
 
         // AUTHORISATION FIRST, AND BEFORE THE SITE IS ASKED ANYTHING.
@@ -505,6 +512,21 @@ final class CadenceContentRequest {
         return $out;
     }
 
+    /** The site, window and spend checks, in that order; null when all three pass. */
+    private static function admit(array $fields): ?array {
+        if ($fields['site'] !== CadenceAttestation::site()) {
+            return ['ok' => false, 'code' => 'publish_wrong_site',
+                    'reason' => 'the request was signed for another site; nothing was written'];
+        }
+        $at = CadenceAdoptRequest::issued_at($fields['issued_at']);
+        if ($at === null || abs(time() - $at) > CadenceAdoptRequest::WINDOW) {
+            return ['ok' => false, 'code' => 'publish_expired', 'reason' => sprintf(
+                'issued_at is not a UTC ISO-8601 time within %d seconds of this site\'s clock; nothing was written',
+                CadenceAdoptRequest::WINDOW)];
+        }
+        return CadenceAttestation::spend('/content', $fields);
+    }
+
     private static function validate(array $body) {
         // `external_id` is what 0.1.0 called it. Accepted, because a released
         // connector is installed on sites this repository does not control and
@@ -513,7 +535,7 @@ final class CadenceContentRequest {
         if (!isset($body['piece_id']) && isset($body['external_id'])) {
             $body['piece_id'] = $body['external_id'];
         }
-        foreach (['piece_id', 'language', 'post_type', 'status', 'title', 'content'] as $key) {
+        foreach (['piece_id', 'language', 'post_type', 'status', 'title', 'content', 'site', 'issued_at'] as $key) {
             if (!isset($body[$key]) || !is_string($body[$key])) {
                 return sprintf('%s must be present and a string', $key);
             }
@@ -533,6 +555,8 @@ final class CadenceContentRequest {
             'status'      => $body['status'],
             'title'       => $body['title'],
             'content'     => $body['content'],
+            'site'        => $body['site'],
+            'issued_at'   => $body['issued_at'],
         ];
     }
 

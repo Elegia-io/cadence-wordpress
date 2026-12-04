@@ -111,7 +111,11 @@ final class CadenceAttestation {
                                   'source_language_code'];
 
     public const FIELDS = [
-        '/content'           => ['piece_id', 'language', 'post_type', 'status', 'title', 'content'],
+        // EVERY ROUTE SIGNS WHICH SITE AND WHEN, and every route but replace and
+        // reslug (which spend on the post) spends the digest of its material in
+        // `spend`: one captured body serves once, on one site, inside the window.
+        '/content'           => ['piece_id', 'language', 'post_type', 'status', 'title', 'content',
+                                 'site', 'issued_at'],
         // THE REWRITE CONFIRMATION, LAST AND SIGNED ONLY WHEN PRESENT. Every
         // post, delivered or adopted, is rewritten only over a client's
         // confirmation, and the three names below carry it. Optional the way
@@ -148,7 +152,7 @@ final class CadenceAttestation {
         // THE DELETE SIGNS WHICH POST, WHICH PIECE, WHICH SITE AND WHEN: a
         // draft restored from the trash must not be re-trashed by a replay.
         '/content/delete'    => ['piece_id', 'post_id', 'site', 'issued_at'],
-        '/translation-group' => ['trid', 'create_group', 'piece_id', self::MEMBERS],
+        '/translation-group' => ['trid', 'create_group', 'piece_id', self::MEMBERS, 'site', 'issued_at'],
         // THE ADOPT ROUTES SIGN WHICH SITE AND WHEN, last. Without `site` one
         // signed body serves every site the tenant's public key is pasted on;
         // without `issued_at` it serves again after a release.
@@ -279,6 +283,11 @@ final class CadenceAttestation {
         if ($piece_id !== null && !is_string($piece_id)) {
             return 'piece_id is present and is not a string, so this plan cannot be signed';
         }
+        foreach (['site', 'issued_at'] as $name) {
+            if (!is_string($plan[$name] ?? null)) {
+                return $name . ' is absent or is not a string, so this plan cannot be signed';
+            }
+        }
         $source = $plan['source'] ?? null;
         $translations = $plan['translations'] ?? null;
         if (!is_array($source) || !is_array($translations)) {
@@ -327,6 +336,8 @@ final class CadenceAttestation {
             $fields[$prefix . 'source_language_code'] =
                 $member['source_language_code'] ?? '';
         }
+        $fields['site'] = $plan['site'];
+        $fields['issued_at'] = $plan['issued_at'];
         return $fields;
     }
 
@@ -556,7 +567,8 @@ final class CadenceAttestation {
      */
     public static function verify(?string $presented, string $route, array $fields,
                                   ?string $key_id): array {
-        $exempt = $key_id !== null && CadenceKey::unsigned_ok($key_id) !== null;
+        $flag = $key_id === null ? null : CadenceKey::unsigned_ok($key_id);
+        $exempt = $flag !== null;
 
         // ABSENT FIRST, because it is the only branch the exemption reaches and
         // the only one that is not evidence of anything. A header that is there
@@ -566,6 +578,14 @@ final class CadenceAttestation {
                 return self::refuse('exempt_refused',
                     'this route takes no exemption: this key carries the unsigned-publish exemption, '
                     . 'and a request here must be signed all the same; nothing was read or written');
+            }
+            // THE EXEMPTION LAPSES. A migration affordance left on is an
+            // unsigned route forever; past its expiry it is refused under its
+            // own branch, so the operator knows to sign or set it again.
+            if ($exempt && time() >= $flag['expires_at']) {
+                return self::refuse('exempt_expired',
+                    'this key\'s unsigned-publish exemption expired; sign the request, or set the '
+                    . 'exemption again; nothing was read, written or recorded');
             }
             if ($exempt) {
                 return ['ok' => true, 'attestation' => 'exempt'];
@@ -653,6 +673,49 @@ final class CadenceAttestation {
         // operator's only way to see that the new key is live is that the reply
         // names it.
         return ['ok' => true, 'attestation' => 'verified', 'kid' => $parsed['kid']];
+    }
+
+    /** The option-name prefix of one spent request's record. */
+    public const SPENT_PREFIX = 'cadence_spent_';
+
+    /** The refusal a second use of one signed body answers. */
+    public const SPENT_CODE = 'request_spent';
+
+    /**
+     * SPEND THIS REQUEST, once: null when it had not been used, or the refusal.
+     *
+     * Keyed on the digest of the material, which carries `site` and
+     * `issued_at`, so a re-signed retry is a new request and a replay of the
+     * captured one is not. The row lives until `issued_at` plus the window,
+     * after which the window check refuses the body anyway; expired rows are
+     * pruned here, so the ledger holds one window's worth of requests.
+     * `INSERT IGNORE` is the claim: two concurrent replays cannot both win.
+     * Called after the signature, site and window checks, before any read or
+     * write, on every route but replace and reslug.
+     *
+     * @return array{ok: false, code: string, reason: string}|null
+     */
+    public static function spend(string $route, array $fields): ?array {
+        global $wpdb;
+        $at = (int) CadenceAdoptRequest::issued_at((string) $fields['issued_at']);
+        $name = self::SPENT_PREFIX . bin2hex(self::digest(self::material($route, $fields)));
+        $wpdb->query($wpdb->prepare(
+            "DELETE FROM `{$wpdb->options}` WHERE `option_name` LIKE %s AND CAST(`option_value` AS UNSIGNED) < %d",
+            addcslashes(self::SPENT_PREFIX, '_%\\') . '%', time()));
+        $claimed = $wpdb->query($wpdb->prepare(
+            "INSERT IGNORE INTO `{$wpdb->options}` (`option_name`, `option_value`, `autoload`) VALUES (%s, %s, 'no')",
+            $name, (string) ($at + CadenceAdoptRequest::WINDOW)));
+        if ($claimed === false) {
+            return ['ok' => false, 'code' => 'spend_failed', 'reason' =>
+                    'this site could not record the request as used, so it was not served; nothing was '
+                    . 'read or written'];
+        }
+        if ((int) $claimed !== 1) {
+            return ['ok' => false, 'code' => self::SPENT_CODE, 'reason' =>
+                    'this signed request was already used; sign it again with a fresh issued_at; '
+                    . 'nothing was read or written'];
+        }
+        return null;
     }
 
     /** @return array{ok: false, branch: string, code: string, reason: string} */

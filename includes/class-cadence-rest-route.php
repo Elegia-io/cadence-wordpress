@@ -68,6 +68,19 @@ final class CadenceRestRoute {
     }
 
     /**
+     * THE REFUSAL A CADENCE ROUTE ANSWERS OVER PLAIN HTTP, or null: for any
+     * other route, or over HTTPS. `is_ssl()` is what WordPress itself trusts.
+     */
+    public static function https_refusal($request): ?WP_REST_Response {
+        if (strncmp((string) $request->get_route(), '/cadence/v1/', 12) !== 0 || is_ssl()) {
+            return null;
+        }
+        $answer = self::respond(['ok' => false, 'code' => 'https_required',
+            'reason' => 'this site answers Cadence only over HTTPS; nothing was read or written']);
+        return new WP_REST_Response($answer['body'], $answer['status']);
+    }
+
+    /**
      * WHICH HTTP ANSWER A RESULT FROM `CadenceLinkRequest::run` IS.
      *
      * Not a lookup with a friendly default: an unrecognised refusal is a 500,
@@ -292,6 +305,13 @@ final class CadenceRestRoute {
         'confirmation_wrong_site'    => 403,
         'confirmation_expired'       => 403,
         'confirmation_spent'         => 409,
+        'request_spent'              => 409,
+        'spend_failed'               => 503,
+        'publish_wrong_site'         => 403,
+        'publish_expired'            => 403,
+        'link_wrong_site'            => 403,
+        'link_expired'               => 403,
+        'https_required'             => 403,
         'retranslate_live'           => 403,
         'post_type_out_of_scope'     => 403,
         'existing_post_type_out_of_scope' => 403,

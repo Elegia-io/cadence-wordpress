@@ -38,6 +38,14 @@ require_once __DIR__ . '/includes/class-cadence-admin.php';
 
 CadenceAdmin::boot();
 
+// HTTPS OR NOTHING, on every route of this namespace and before any of them
+// runs: a key and a body sent in clear text are a key and a body anyone on the
+// path holds. Behind a proxy that ends TLS, wp-config.php must set
+// `$_SERVER['HTTPS'] = 'on'` from `X-Forwarded-Proto` (see the README).
+add_filter('rest_pre_dispatch', static function ($result, $server, $request) {
+    return CadenceRestRoute::https_refusal($request) ?? $result;
+}, 10, 3);
+
 add_action('rest_api_init', static function (): void {
     register_rest_route('cadence/v1', '/translation-group', [
         'methods'  => 'POST',

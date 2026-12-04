@@ -84,6 +84,10 @@ final class CadenceLinkRequest {
         // `attestation_branch` rather than as five codes: a caller's handling of
         // all five is identical -- stop, and put a human on it.
         CadenceAttestation::CODE,
+        'link_wrong_site',
+        'link_expired',
+        CadenceAttestation::SPENT_CODE,
+        'spend_failed',
     ];
 
     /** A bare lowercase WPML language code: `de`, `pt-br`, `zh-hant-hk`. */
@@ -171,6 +175,21 @@ final class CadenceLinkRequest {
             return ['ok' => false, 'code' => $attested['code'],
                     'reason' => $attested['reason'],
                     'attestation_branch' => $attested['branch']];
+        }
+        // WHICH SITE, WHEN, AND ONCE, before the site is asked anything.
+        if ($fields['site'] !== CadenceAttestation::site()) {
+            return ['ok' => false, 'code' => 'link_wrong_site',
+                    'reason' => 'the plan was signed for another site; nothing was linked'];
+        }
+        $at = CadenceAdoptRequest::issued_at($fields['issued_at']);
+        if ($at === null || abs(time() - $at) > CadenceAdoptRequest::WINDOW) {
+            return ['ok' => false, 'code' => 'link_expired', 'reason' => sprintf(
+                'issued_at is not a UTC ISO-8601 time within %d seconds of this site\'s clock; nothing was linked',
+                CadenceAdoptRequest::WINDOW)];
+        }
+        $spent = CadenceAttestation::spend('/translation-group', $fields);
+        if ($spent !== null) {
+            return $spent;
         }
 
         // BEFORE ANYTHING ELSE, INCLUDING THE PLAN'S OWN SHAPE: a server that

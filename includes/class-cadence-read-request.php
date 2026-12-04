@@ -44,6 +44,8 @@ final class CadenceReadRequest {
         'group_unknown',
         'read_wrong_site',
         'read_expired',
+        CadenceAttestation::SPENT_CODE,
+        'spend_failed',
     ];
 
     /** Every name the reply carries beside the envelope. A caller asserts each one present. */
@@ -95,6 +97,11 @@ final class CadenceReadRequest {
             return self::refuse('read_expired', sprintf(
                 'issued_at is more than %d seconds from this site\'s clock; nothing was read',
                 CadenceAdoptRequest::WINDOW));
+        }
+        // ONCE: a captured read body does not read again inside the window.
+        $spent = CadenceAttestation::spend('/content/read', $fields);
+        if ($spent !== null) {
+            return $spent;
         }
         // AFTER THE SIGNATURE: resolving a link reads the site.
         $post_id = CadenceAdoptRequest::resolve_link($body['link']);

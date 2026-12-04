@@ -51,20 +51,20 @@ final class AttestationTest extends TestCase {
         [
             'label'    => 'content-ascii',
             'route'    => '/content',
-            'fields'   => ['piece_id' => 'acme-blog-2026-09-12-attestation', 'language' => 'en-gb', 'post_type' => 'post', 'status' => 'draft', 'title' => 'Signing what we send', 'content' => '<p>The wire carries a digest now.</p>'],
-            'material' => 'Y2FkZW5jZS1hdHRlc3QtdjEKL2NvbnRlbnQKcGllY2VfaWQ6MzI6YWNtZS1ibG9nLTIwMjYtMDktMTItYXR0ZXN0YXRpb24KbGFuZ3VhZ2U6NTplbi1nYgpwb3N0X3R5cGU6NDpwb3N0CnN0YXR1czo1OmRyYWZ0CnRpdGxlOjIwOlNpZ25pbmcgd2hhdCB3ZSBzZW5kCmNvbnRlbnQ6Mzc6PHA+VGhlIHdpcmUgY2FycmllcyBhIGRpZ2VzdCBub3cuPC9wPgo=',
-            'bytes'    => 200,
-            'digest'   => '1da177bdf93e0d96c44b65b7d31c5766ce68bf459d07712c6d92e5bc97b7ebb2',
-            'header'   => 'v1 45da37c57dd21b36 sr1LTZv6EUQctJOJELX8S5OUPjCQpbr06Wmw1JfalPfpodCYL7JPHvRJ5wKCo906p6suOJhK9fFdTuDgttwYDQ',
+            'fields'   => ['piece_id' => 'acme-blog-2026-09-12-attestation', 'language' => 'en-gb', 'post_type' => 'post', 'status' => 'draft', 'title' => 'Signing what we send', 'content' => '<p>The wire carries a digest now.</p>', 'site' => 'example.test', 'issued_at' => '2026-09-12T12:00:00Z'],
+            'material' => 'Y2FkZW5jZS1hdHRlc3QtdjEKL2NvbnRlbnQKcGllY2VfaWQ6MzI6YWNtZS1ibG9nLTIwMjYtMDktMTItYXR0ZXN0YXRpb24KbGFuZ3VhZ2U6NTplbi1nYgpwb3N0X3R5cGU6NDpwb3N0CnN0YXR1czo1OmRyYWZ0CnRpdGxlOjIwOlNpZ25pbmcgd2hhdCB3ZSBzZW5kCmNvbnRlbnQ6Mzc6PHA+VGhlIHdpcmUgY2FycmllcyBhIGRpZ2VzdCBub3cuPC9wPgpzaXRlOjEyOmV4YW1wbGUudGVzdAppc3N1ZWRfYXQ6MjA6MjAyNi0wOS0xMlQxMjowMDowMFoK',
+            'bytes'    => 255,
+            'digest'   => '08c2796e2add3405c1853f10fff6e8c395bec417d793cfcbbd3d062127ce99d0',
+            'header'   => 'v1 45da37c57dd21b36 q1l4SLRiFmzfEr3bxm30U1fAJitLGJBND9-kRrjzl_RX7Gy53rp0ytZVu1rnVs4KP6zDzFw9kDEWungAxeKPCw',
         ],
         [
             'label'    => 'content-unicode-untrimmed-unnormalised',
             'route'    => '/content',
-            'fields'   => ['piece_id' => 'acme-blog-2026-09-12-attestation__it', 'language' => 'it', 'post_type' => 'post', 'status' => 'draft', 'title' => '  Firmare ciò che inviamo — 🔑  ', 'content' => '<p>Perché conta: é non è é — e 日本語 non è ASCII.</p>'],
-            'material' => 'Y2FkZW5jZS1hdHRlc3QtdjEKL2NvbnRlbnQKcGllY2VfaWQ6MzY6YWNtZS1ibG9nLTIwMjYtMDktMTItYXR0ZXN0YXRpb25fX2l0Cmxhbmd1YWdlOjI6aXQKcG9zdF90eXBlOjQ6cG9zdApzdGF0dXM6NTpkcmFmdAp0aXRsZTozODogIEZpcm1hcmUgY2lvzIAgY2hlIGludmlhbW8g4oCUIPCflJEgIApjb250ZW50OjY2OjxwPlBlcmNoZcyBIGNvbnRhOiBlzIEgbm9uIMOoIMOpIOKAlCBlIOaXpeacrOiqniBub24gw6ggQVNDSUkuPC9wPgo=',
-            'bytes'    => 248,
-            'digest'   => '610fabffb6c089527afe979d33fc0a1ff0eec24d263252de2e3547cab4a44978',
-            'header'   => 'v1 45da37c57dd21b36 _JxXeDy-tEDGy2HkpzI4-b387iUPdCxs5sZC3sdzZzeQdukOYSpBm2Qi9xfjonPC-j8yAXY3XJ4LSMTXXYtqCQ',
+            'fields'   => ['piece_id' => 'acme-blog-2026-09-12-attestation__it', 'language' => 'it', 'post_type' => 'post', 'status' => 'draft', 'title' => '  Firmare ciò che inviamo — 🔑  ', 'content' => '<p>Perché conta: é non è é — e 日本語 non è ASCII.</p>', 'site' => 'example.test/blog', 'issued_at' => '2026-09-12T12:00:00Z'],
+            'material' => 'Y2FkZW5jZS1hdHRlc3QtdjEKL2NvbnRlbnQKcGllY2VfaWQ6MzY6YWNtZS1ibG9nLTIwMjYtMDktMTItYXR0ZXN0YXRpb25fX2l0Cmxhbmd1YWdlOjI6aXQKcG9zdF90eXBlOjQ6cG9zdApzdGF0dXM6NTpkcmFmdAp0aXRsZTozODogIEZpcm1hcmUgY2lvzIAgY2hlIGludmlhbW8g4oCUIPCflJEgIApjb250ZW50OjY2OjxwPlBlcmNoZcyBIGNvbnRhOiBlzIEgbm9uIMOoIMOpIOKAlCBlIOaXpeacrOiqniBub24gw6ggQVNDSUkuPC9wPgpzaXRlOjE3OmV4YW1wbGUudGVzdC9ibG9nCmlzc3VlZF9hdDoyMDoyMDI2LTA5LTEyVDEyOjAwOjAwWgo=',
+            'bytes'    => 308,
+            'digest'   => '0a27bfed81ea3cc1f6b3fe362e3ad8a66c347ade289aa72d2dd6d3cbc93d9cd3',
+            'header'   => 'v1 45da37c57dd21b36 hc7YjElV7t31fBHxO6AW4oGn83yujf8CkdY2W8t2V6BLq2MfOdQ73ds-Rxm-J-IKTaG25iJc1-Y2liULmuTBCg',
         ],
         [
             'label'    => 'replace',
@@ -219,46 +219,46 @@ final class AttestationTest extends TestCase {
         [
             'label'    => 'link-join-existing-group',
             'route'    => '/translation-group',
-            'plan'     => ['trid' => 4471, 'create_group' => false, 'source' => ['post_id' => 101, 'language_code' => 'en', 'element_type' => 'post_post'], 'translations' => ['it' => ['post_id' => 102, 'language_code' => 'it', 'element_type' => 'post_post']], 'piece_id' => 'acme-blog-2026-09-12-attestation'],
+            'plan'     => ['trid' => 4471, 'create_group' => false, 'source' => ['post_id' => 101, 'language_code' => 'en', 'element_type' => 'post_post'], 'translations' => ['it' => ['post_id' => 102, 'language_code' => 'it', 'element_type' => 'post_post']], 'piece_id' => 'acme-blog-2026-09-12-attestation', 'site' => 'example.test', 'issued_at' => '2026-09-12T12:00:00Z'],
             'members'  => ['en', 'it'],
-            'order'    => ['trid', 'create_group', 'piece_id', 'member.0.post_id', 'member.0.language_code', 'member.0.element_type', 'member.0.source_language_code', 'member.1.post_id', 'member.1.language_code', 'member.1.element_type', 'member.1.source_language_code'],
-            'material' => 'Y2FkZW5jZS1hdHRlc3QtdjEKL3RyYW5zbGF0aW9uLWdyb3VwCnRyaWQ6NDo0NDcxCmNyZWF0ZV9ncm91cDo1OmZhbHNlCnBpZWNlX2lkOjMyOmFjbWUtYmxvZy0yMDI2LTA5LTEyLWF0dGVzdGF0aW9uCm1lbWJlci4wLnBvc3RfaWQ6MzoxMDEKbWVtYmVyLjAubGFuZ3VhZ2VfY29kZToyOmVuCm1lbWJlci4wLmVsZW1lbnRfdHlwZTo5OnBvc3RfcG9zdAptZW1iZXIuMC5zb3VyY2VfbGFuZ3VhZ2VfY29kZTowOgptZW1iZXIuMS5wb3N0X2lkOjM6MTAyCm1lbWJlci4xLmxhbmd1YWdlX2NvZGU6MjppdAptZW1iZXIuMS5lbGVtZW50X3R5cGU6OTpwb3N0X3Bvc3QKbWVtYmVyLjEuc291cmNlX2xhbmd1YWdlX2NvZGU6MDoK',
-            'bytes'    => 351,
-            'digest'   => '6689e84d3e8282fb687227ce81dd223fa3827af250bb2467a5d581fe14090860',
-            'header'   => 'v1 45da37c57dd21b36 SXC0X3-tIPhgf4u_KijTKQpHDL3v89NyrVzITQk9uAR49kz0SiK0OQn_zPDVZS9UsP0yUJWjiPXzS2vNKO63BA',
+            'order'    => ['trid', 'create_group', 'piece_id', 'member.0.post_id', 'member.0.language_code', 'member.0.element_type', 'member.0.source_language_code', 'member.1.post_id', 'member.1.language_code', 'member.1.element_type', 'member.1.source_language_code', 'site', 'issued_at'],
+            'material' => 'Y2FkZW5jZS1hdHRlc3QtdjEKL3RyYW5zbGF0aW9uLWdyb3VwCnRyaWQ6NDo0NDcxCmNyZWF0ZV9ncm91cDo1OmZhbHNlCnBpZWNlX2lkOjMyOmFjbWUtYmxvZy0yMDI2LTA5LTEyLWF0dGVzdGF0aW9uCm1lbWJlci4wLnBvc3RfaWQ6MzoxMDEKbWVtYmVyLjAubGFuZ3VhZ2VfY29kZToyOmVuCm1lbWJlci4wLmVsZW1lbnRfdHlwZTo5OnBvc3RfcG9zdAptZW1iZXIuMC5zb3VyY2VfbGFuZ3VhZ2VfY29kZTowOgptZW1iZXIuMS5wb3N0X2lkOjM6MTAyCm1lbWJlci4xLmxhbmd1YWdlX2NvZGU6MjppdAptZW1iZXIuMS5lbGVtZW50X3R5cGU6OTpwb3N0X3Bvc3QKbWVtYmVyLjEuc291cmNlX2xhbmd1YWdlX2NvZGU6MDoKc2l0ZToxMjpleGFtcGxlLnRlc3QKaXNzdWVkX2F0OjIwOjIwMjYtMDktMTJUMTI6MDA6MDBaCg==',
+            'bytes'    => 406,
+            'digest'   => '47a778f0ace382955ea74a1fb63162cdb5f58cc6830af35463de97b6549e5aa6',
+            'header'   => 'v1 45da37c57dd21b36 2B-qJ3OT-mOJBUolqHTuzmaLw3qqEc8mCrFQuj0anKmbNIdjb4y0mjt6giHnXOOONc4sQQUK4cTDdQNYTA61BA',
         ],
         [
             'label'    => 'link-create-group-unicode-piece-id',
             'route'    => '/translation-group',
-            'plan'     => ['trid' => null, 'create_group' => true, 'source' => ['post_id' => 7, 'language_code' => 'en-gb', 'element_type' => 'post_page'], 'translations' => ['de' => ['post_id' => 8, 'language_code' => 'de', 'element_type' => 'post_page'], 'it' => ['post_id' => 9, 'language_code' => 'it', 'element_type' => 'post_page']], 'piece_id' => 'acme-Fußnoten-2026'],
+            'plan'     => ['trid' => null, 'create_group' => true, 'source' => ['post_id' => 7, 'language_code' => 'en-gb', 'element_type' => 'post_page'], 'translations' => ['de' => ['post_id' => 8, 'language_code' => 'de', 'element_type' => 'post_page'], 'it' => ['post_id' => 9, 'language_code' => 'it', 'element_type' => 'post_page']], 'piece_id' => 'acme-Fußnoten-2026', 'site' => 'example.test', 'issued_at' => '2026-09-12T12:00:00Z'],
             'members'  => ['en-gb', 'de', 'it'],
-            'order'    => ['trid', 'create_group', 'piece_id', 'member.0.post_id', 'member.0.language_code', 'member.0.element_type', 'member.0.source_language_code', 'member.1.post_id', 'member.1.language_code', 'member.1.element_type', 'member.1.source_language_code', 'member.2.post_id', 'member.2.language_code', 'member.2.element_type', 'member.2.source_language_code'],
-            'material' => 'Y2FkZW5jZS1hdHRlc3QtdjEKL3RyYW5zbGF0aW9uLWdyb3VwCnRyaWQ6MDoKY3JlYXRlX2dyb3VwOjQ6dHJ1ZQpwaWVjZV9pZDoxOTphY21lLUZ1w59ub3Rlbi0yMDI2Cm1lbWJlci4wLnBvc3RfaWQ6MTo3Cm1lbWJlci4wLmxhbmd1YWdlX2NvZGU6NTplbi1nYgptZW1iZXIuMC5lbGVtZW50X3R5cGU6OTpwb3N0X3BhZ2UKbWVtYmVyLjAuc291cmNlX2xhbmd1YWdlX2NvZGU6MDoKbWVtYmVyLjEucG9zdF9pZDoxOjgKbWVtYmVyLjEubGFuZ3VhZ2VfY29kZToyOmRlCm1lbWJlci4xLmVsZW1lbnRfdHlwZTo5OnBvc3RfcGFnZQptZW1iZXIuMS5zb3VyY2VfbGFuZ3VhZ2VfY29kZTowOgptZW1iZXIuMi5wb3N0X2lkOjE6OQptZW1iZXIuMi5sYW5ndWFnZV9jb2RlOjI6aXQKbWVtYmVyLjIuZWxlbWVudF90eXBlOjk6cG9zdF9wYWdlCm1lbWJlci4yLnNvdXJjZV9sYW5ndWFnZV9jb2RlOjA6Cg==',
-            'bytes'    => 448,
-            'digest'   => '5eac1419949bb10107f5383698b2e17f7b9c19fb729925a6549b4d2c4d0ae086',
-            'header'   => 'v1 45da37c57dd21b36 DFABbje4uTRlYh6I3fVoLi0aujnjnEuol8UEuXr5WyAebtkNaebbe8xwHkYsXaduCkuItZz-OfGXG3aIvF9dCQ',
+            'order'    => ['trid', 'create_group', 'piece_id', 'member.0.post_id', 'member.0.language_code', 'member.0.element_type', 'member.0.source_language_code', 'member.1.post_id', 'member.1.language_code', 'member.1.element_type', 'member.1.source_language_code', 'member.2.post_id', 'member.2.language_code', 'member.2.element_type', 'member.2.source_language_code', 'site', 'issued_at'],
+            'material' => 'Y2FkZW5jZS1hdHRlc3QtdjEKL3RyYW5zbGF0aW9uLWdyb3VwCnRyaWQ6MDoKY3JlYXRlX2dyb3VwOjQ6dHJ1ZQpwaWVjZV9pZDoxOTphY21lLUZ1w59ub3Rlbi0yMDI2Cm1lbWJlci4wLnBvc3RfaWQ6MTo3Cm1lbWJlci4wLmxhbmd1YWdlX2NvZGU6NTplbi1nYgptZW1iZXIuMC5lbGVtZW50X3R5cGU6OTpwb3N0X3BhZ2UKbWVtYmVyLjAuc291cmNlX2xhbmd1YWdlX2NvZGU6MDoKbWVtYmVyLjEucG9zdF9pZDoxOjgKbWVtYmVyLjEubGFuZ3VhZ2VfY29kZToyOmRlCm1lbWJlci4xLmVsZW1lbnRfdHlwZTo5OnBvc3RfcGFnZQptZW1iZXIuMS5zb3VyY2VfbGFuZ3VhZ2VfY29kZTowOgptZW1iZXIuMi5wb3N0X2lkOjE6OQptZW1iZXIuMi5sYW5ndWFnZV9jb2RlOjI6aXQKbWVtYmVyLjIuZWxlbWVudF90eXBlOjk6cG9zdF9wYWdlCm1lbWJlci4yLnNvdXJjZV9sYW5ndWFnZV9jb2RlOjA6CnNpdGU6MTI6ZXhhbXBsZS50ZXN0Cmlzc3VlZF9hdDoyMDoyMDI2LTA5LTEyVDEyOjAwOjAwWgo=',
+            'bytes'    => 503,
+            'digest'   => '4b550486d3958fead2dba936de853afd8c7c45e34de162e6a124de439afdcb55',
+            'header'   => 'v1 45da37c57dd21b36 DVKaKWFuCLpnWSFN5sbbWnsBokSbod35y-IR5HNX-j1josdFBxOInC4cPzz8lcIsMpgC0g6l7vVrpHZgKVyrCg',
         ],
         [
             'label'    => 'link-wire-order-is-not-canonical-order',
             'route'    => '/translation-group',
-            'plan'     => ['trid' => 900001, 'create_group' => false, 'source' => ['post_id' => 1000, 'language_code' => 'en', 'element_type' => 'post_post'], 'translations' => ['pt-br' => ['post_id' => 1003, 'language_code' => 'pt-br', 'element_type' => 'post_post', 'source_language_code' => 'en'], 'de' => ['post_id' => 1001, 'language_code' => 'de', 'element_type' => 'post_post', 'source_language_code' => 'en'], 'it' => ['post_id' => 1002, 'language_code' => 'it', 'element_type' => 'post_post']]],
+            'plan'     => ['trid' => 900001, 'create_group' => false, 'source' => ['post_id' => 1000, 'language_code' => 'en', 'element_type' => 'post_post'], 'translations' => ['pt-br' => ['post_id' => 1003, 'language_code' => 'pt-br', 'element_type' => 'post_post', 'source_language_code' => 'en'], 'de' => ['post_id' => 1001, 'language_code' => 'de', 'element_type' => 'post_post', 'source_language_code' => 'en'], 'it' => ['post_id' => 1002, 'language_code' => 'it', 'element_type' => 'post_post']], 'site' => 'example.test', 'issued_at' => '2026-09-12T12:00:00Z'],
             'members'  => ['en', 'de', 'it', 'pt-br'],
-            'order'    => ['trid', 'create_group', 'piece_id', 'member.0.post_id', 'member.0.language_code', 'member.0.element_type', 'member.0.source_language_code', 'member.1.post_id', 'member.1.language_code', 'member.1.element_type', 'member.1.source_language_code', 'member.2.post_id', 'member.2.language_code', 'member.2.element_type', 'member.2.source_language_code', 'member.3.post_id', 'member.3.language_code', 'member.3.element_type', 'member.3.source_language_code'],
-            'material' => 'Y2FkZW5jZS1hdHRlc3QtdjEKL3RyYW5zbGF0aW9uLWdyb3VwCnRyaWQ6Njo5MDAwMDEKY3JlYXRlX2dyb3VwOjU6ZmFsc2UKcGllY2VfaWQ6MDoKbWVtYmVyLjAucG9zdF9pZDo0OjEwMDAKbWVtYmVyLjAubGFuZ3VhZ2VfY29kZToyOmVuCm1lbWJlci4wLmVsZW1lbnRfdHlwZTo5OnBvc3RfcG9zdAptZW1iZXIuMC5zb3VyY2VfbGFuZ3VhZ2VfY29kZTowOgptZW1iZXIuMS5wb3N0X2lkOjQ6MTAwMQptZW1iZXIuMS5sYW5ndWFnZV9jb2RlOjI6ZGUKbWVtYmVyLjEuZWxlbWVudF90eXBlOjk6cG9zdF9wb3N0Cm1lbWJlci4xLnNvdXJjZV9sYW5ndWFnZV9jb2RlOjI6ZW4KbWVtYmVyLjIucG9zdF9pZDo0OjEwMDIKbWVtYmVyLjIubGFuZ3VhZ2VfY29kZToyOml0Cm1lbWJlci4yLmVsZW1lbnRfdHlwZTo5OnBvc3RfcG9zdAptZW1iZXIuMi5zb3VyY2VfbGFuZ3VhZ2VfY29kZTowOgptZW1iZXIuMy5wb3N0X2lkOjQ6MTAwMwptZW1iZXIuMy5sYW5ndWFnZV9jb2RlOjU6cHQtYnIKbWVtYmVyLjMuZWxlbWVudF90eXBlOjk6cG9zdF9wb3N0Cm1lbWJlci4zLnNvdXJjZV9sYW5ndWFnZV9jb2RlOjI6ZW4K',
-            'bytes'    => 567,
-            'digest'   => '6868f55280aee8f8c009f038a04b8a62a85b15f3f13f716f1ee13940f47684f5',
-            'header'   => 'v1 45da37c57dd21b36 SBUINpo86LmZmb5y__hXzDnAjuy8X99_50q6IjjObIpGnu_Bc_yplUR5vW9RnVQSTAZNch8cMWO2tVh_LV1PCQ',
+            'order'    => ['trid', 'create_group', 'piece_id', 'member.0.post_id', 'member.0.language_code', 'member.0.element_type', 'member.0.source_language_code', 'member.1.post_id', 'member.1.language_code', 'member.1.element_type', 'member.1.source_language_code', 'member.2.post_id', 'member.2.language_code', 'member.2.element_type', 'member.2.source_language_code', 'member.3.post_id', 'member.3.language_code', 'member.3.element_type', 'member.3.source_language_code', 'site', 'issued_at'],
+            'material' => 'Y2FkZW5jZS1hdHRlc3QtdjEKL3RyYW5zbGF0aW9uLWdyb3VwCnRyaWQ6Njo5MDAwMDEKY3JlYXRlX2dyb3VwOjU6ZmFsc2UKcGllY2VfaWQ6MDoKbWVtYmVyLjAucG9zdF9pZDo0OjEwMDAKbWVtYmVyLjAubGFuZ3VhZ2VfY29kZToyOmVuCm1lbWJlci4wLmVsZW1lbnRfdHlwZTo5OnBvc3RfcG9zdAptZW1iZXIuMC5zb3VyY2VfbGFuZ3VhZ2VfY29kZTowOgptZW1iZXIuMS5wb3N0X2lkOjQ6MTAwMQptZW1iZXIuMS5sYW5ndWFnZV9jb2RlOjI6ZGUKbWVtYmVyLjEuZWxlbWVudF90eXBlOjk6cG9zdF9wb3N0Cm1lbWJlci4xLnNvdXJjZV9sYW5ndWFnZV9jb2RlOjI6ZW4KbWVtYmVyLjIucG9zdF9pZDo0OjEwMDIKbWVtYmVyLjIubGFuZ3VhZ2VfY29kZToyOml0Cm1lbWJlci4yLmVsZW1lbnRfdHlwZTo5OnBvc3RfcG9zdAptZW1iZXIuMi5zb3VyY2VfbGFuZ3VhZ2VfY29kZTowOgptZW1iZXIuMy5wb3N0X2lkOjQ6MTAwMwptZW1iZXIuMy5sYW5ndWFnZV9jb2RlOjU6cHQtYnIKbWVtYmVyLjMuZWxlbWVudF90eXBlOjk6cG9zdF9wb3N0Cm1lbWJlci4zLnNvdXJjZV9sYW5ndWFnZV9jb2RlOjI6ZW4Kc2l0ZToxMjpleGFtcGxlLnRlc3QKaXNzdWVkX2F0OjIwOjIwMjYtMDktMTJUMTI6MDA6MDBaCg==',
+            'bytes'    => 622,
+            'digest'   => 'b32d32cde49333a3f64f5be367a03b5d358b9c38eb899269b37b4310abdc4b13',
+            'header'   => 'v1 45da37c57dd21b36 PvyNXs7hnl5DE--ev8G-jF1NERuatjLH9J0Srfdtn8wMsaWxBuxbL1uWNQIDibn_9y9Z79p5NwsXRSE0DtPDDw',
         ],
         [
             'label'    => 'link-two-translations-share-a-language',
             'route'    => '/translation-group',
-            'plan'     => ['trid' => 55, 'create_group' => false, 'source' => ['post_id' => 1, 'language_code' => 'en', 'element_type' => 'post_post'], 'translations' => ['a' => ['post_id' => 30, 'language_code' => 'it', 'element_type' => 'post_post'], 'b' => ['post_id' => 20, 'language_code' => 'it', 'element_type' => 'post_post']], 'piece_id' => 'tie'],
+            'plan'     => ['trid' => 55, 'create_group' => false, 'source' => ['post_id' => 1, 'language_code' => 'en', 'element_type' => 'post_post'], 'translations' => ['a' => ['post_id' => 30, 'language_code' => 'it', 'element_type' => 'post_post'], 'b' => ['post_id' => 20, 'language_code' => 'it', 'element_type' => 'post_post']], 'piece_id' => 'tie', 'site' => 'example.test', 'issued_at' => '2026-09-12T12:00:00Z'],
             'members'  => ['en', 'it', 'it'],
-            'order'    => ['trid', 'create_group', 'piece_id', 'member.0.post_id', 'member.0.language_code', 'member.0.element_type', 'member.0.source_language_code', 'member.1.post_id', 'member.1.language_code', 'member.1.element_type', 'member.1.source_language_code', 'member.2.post_id', 'member.2.language_code', 'member.2.element_type', 'member.2.source_language_code'],
-            'material' => 'Y2FkZW5jZS1hdHRlc3QtdjEKL3RyYW5zbGF0aW9uLWdyb3VwCnRyaWQ6Mjo1NQpjcmVhdGVfZ3JvdXA6NTpmYWxzZQpwaWVjZV9pZDozOnRpZQptZW1iZXIuMC5wb3N0X2lkOjE6MQptZW1iZXIuMC5sYW5ndWFnZV9jb2RlOjI6ZW4KbWVtYmVyLjAuZWxlbWVudF90eXBlOjk6cG9zdF9wb3N0Cm1lbWJlci4wLnNvdXJjZV9sYW5ndWFnZV9jb2RlOjA6Cm1lbWJlci4xLnBvc3RfaWQ6MjoyMAptZW1iZXIuMS5sYW5ndWFnZV9jb2RlOjI6aXQKbWVtYmVyLjEuZWxlbWVudF90eXBlOjk6cG9zdF9wb3N0Cm1lbWJlci4xLnNvdXJjZV9sYW5ndWFnZV9jb2RlOjA6Cm1lbWJlci4yLnBvc3RfaWQ6MjozMAptZW1iZXIuMi5sYW5ndWFnZV9jb2RlOjI6aXQKbWVtYmVyLjIuZWxlbWVudF90eXBlOjk6cG9zdF9wb3N0Cm1lbWJlci4yLnNvdXJjZV9sYW5ndWFnZV9jb2RlOjA6Cg==',
-            'bytes'    => 433,
-            'digest'   => '5bb08a1112e5b2c2473f791c8dc3b6e405f147c1582abd731afdd08302dbc05d',
-            'header'   => 'v1 45da37c57dd21b36 MnN_N6aKFEMZ_49CGXXWwwqhuPRmIEo8VVjjV-xMSIZW5Ix39gdYunoxagFqIrzPOC4uyIcpvk7VFIpn8j7aCw',
+            'order'    => ['trid', 'create_group', 'piece_id', 'member.0.post_id', 'member.0.language_code', 'member.0.element_type', 'member.0.source_language_code', 'member.1.post_id', 'member.1.language_code', 'member.1.element_type', 'member.1.source_language_code', 'member.2.post_id', 'member.2.language_code', 'member.2.element_type', 'member.2.source_language_code', 'site', 'issued_at'],
+            'material' => 'Y2FkZW5jZS1hdHRlc3QtdjEKL3RyYW5zbGF0aW9uLWdyb3VwCnRyaWQ6Mjo1NQpjcmVhdGVfZ3JvdXA6NTpmYWxzZQpwaWVjZV9pZDozOnRpZQptZW1iZXIuMC5wb3N0X2lkOjE6MQptZW1iZXIuMC5sYW5ndWFnZV9jb2RlOjI6ZW4KbWVtYmVyLjAuZWxlbWVudF90eXBlOjk6cG9zdF9wb3N0Cm1lbWJlci4wLnNvdXJjZV9sYW5ndWFnZV9jb2RlOjA6Cm1lbWJlci4xLnBvc3RfaWQ6MjoyMAptZW1iZXIuMS5sYW5ndWFnZV9jb2RlOjI6aXQKbWVtYmVyLjEuZWxlbWVudF90eXBlOjk6cG9zdF9wb3N0Cm1lbWJlci4xLnNvdXJjZV9sYW5ndWFnZV9jb2RlOjA6Cm1lbWJlci4yLnBvc3RfaWQ6MjozMAptZW1iZXIuMi5sYW5ndWFnZV9jb2RlOjI6aXQKbWVtYmVyLjIuZWxlbWVudF90eXBlOjk6cG9zdF9wb3N0Cm1lbWJlci4yLnNvdXJjZV9sYW5ndWFnZV9jb2RlOjA6CnNpdGU6MTI6ZXhhbXBsZS50ZXN0Cmlzc3VlZF9hdDoyMDoyMDI2LTA5LTEyVDEyOjAwOjAwWgo=',
+            'bytes'    => 488,
+            'digest'   => '52abbe1c51c9712340d847c2d138598ce6a600fc08c67b1a1d3b190e4b38b1ae',
+            'header'   => 'v1 45da37c57dd21b36 01Fe_I9gCaI0G2fo9HGZqb7SUobOeNBPQ_kWQlSNFEO6yP4FOj5vMlTszevjdDf9EAQ9QwkSLOEWhJVJ0I95CA',
         ],
         ];
     }
@@ -520,7 +520,8 @@ final class AttestationTest extends TestCase {
     public function test_an_empty_value_signs_normally(): void {
         $material = CadenceAttestation::material('/content',
             ['piece_id' => 'p', 'language' => 'en', 'post_type' => 'post',
-             'status' => 'draft', 'title' => '', 'content' => 'C']);
+             'status' => 'draft', 'title' => '', 'content' => 'C',
+             'site' => 'example.test', 'issued_at' => '2026-09-24T12:00:00Z']);
         $this->assertStringContainsString("title:0:\n", $material);
     }
 
@@ -544,7 +545,8 @@ final class AttestationTest extends TestCase {
 
     private function content_fields(array $over = []): array {
         return $over + ['piece_id' => 'p-1', 'language' => 'en-gb', 'post_type' => 'post',
-                        'status' => 'draft', 'title' => 'T', 'content' => 'C'];
+                        'status' => 'draft', 'title' => 'T', 'content' => 'C',
+                        'site' => 'example.test', 'issued_at' => '2026-09-24T12:00:00Z'];
     }
 
     /**
@@ -851,7 +853,8 @@ final class AttestationTest extends TestCase {
         $ok = ['trid' => 5, 'create_group' => false,
                'source' => ['post_id' => 1, 'language_code' => 'en', 'element_type' => 'post_post'],
                'translations' => [['post_id' => 2, 'language_code' => 'de',
-                                   'element_type' => 'post_post']]];
+                                   'element_type' => 'post_post']],
+               'site' => 'example.test', 'issued_at' => '2026-09-24T12:00:00Z'];
         return [
             'a string boolean'   => [array_merge($ok, ['create_group' => 'false']), 'create_group'],
             'an integer boolean' => [array_merge($ok, ['create_group' => 0]), 'create_group'],
@@ -903,14 +906,14 @@ final class AttestationTest extends TestCase {
     }
 
     /** THE BRANCH VOCABULARY IS CLOSED, and the contract's list is that list. */
-    public function test_the_branch_vocabulary_is_exactly_six(): void {
+    public function test_the_branch_vocabulary_is_exactly_seven(): void {
         $source = file_get_contents(__DIR__ . '/../includes/class-cadence-attestation.php');
-        foreach (['absent', 'exempt_refused', 'malformed', 'unknown_kid', 'no_public_key', 'mismatch'] as $branch) {
+        foreach (['absent', 'exempt_refused', 'exempt_expired', 'malformed', 'unknown_kid', 'no_public_key', 'mismatch'] as $branch) {
             $this->assertSame(1, substr_count($source, "self::refuse('" . $branch . "'"),
                 $branch . ' is refused from a number of places that is not one');
         }
-        $this->assertSame(6, substr_count($source, 'self::refuse('),
-            'a seventh branch was added, or one was removed');
+        $this->assertSame(7, substr_count($source, 'self::refuse('),
+            'an eighth branch was added, or one was removed');
     }
 
     /** A HEADER THAT VERIFIES IS `verified`, AND CARRIES THE KID THAT VERIFIED IT. */
@@ -1012,6 +1015,59 @@ final class AttestationTest extends TestCase {
         CadenceKey::set_unsigned_ok(self::KEY, false);
         $this->assertNull(CadenceKey::unsigned_ok(self::KEY),
             'cleared means absent, and there is one spelling of off');
+    }
+
+    /** The exemption record as the option stores it, written by hand. */
+    private function exemption(array $flag): void {
+        $keys = get_option(CadenceKey::OPTION, []);
+        $keys[self::KEY]['unsigned_ok'] = $flag;
+        update_option(CadenceKey::OPTION, $keys);
+    }
+
+    /**
+     * THE EXEMPTION LAPSES. Past its `expires_at`, an absent header is
+     * refused under its own branch, so the operator reads "sign, or set it
+     * again" rather than the `absent` a key that never had it answers.
+     */
+    public function test_an_exemption_past_its_expiry_is_refused_as_exempt_expired(): void {
+        $this->exemption(['set_at' => time() - 100, 'by_user' => 3, 'expires_at' => time() - 1]);
+        $r = CadenceAttestation::verify(null, '/content', $this->content_fields(), self::KEY);
+        $this->assertFalse($r['ok'], 'an expired exemption still let an unsigned request through');
+        $this->assertSame('exempt_expired', $r['branch']);
+        $this->assertSame(CadenceAttestation::CODE, $r['code']);
+        $this->assertStringContainsString('expired', $r['reason']);
+    }
+
+    /**
+     * A RECORD WRITTEN BEFORE THE EXPIRY EXISTED carries no `expires_at`, and
+     * lapses one TTL after it was set: an install upgraded with the flag on
+     * does not keep it forever.
+     */
+    public function test_a_legacy_exemption_older_than_the_ttl_is_refused_as_exempt_expired(): void {
+        $set_at = time() - CadenceKey::UNSIGNED_OK_TTL - 1;
+        $this->exemption(['set_at' => $set_at, 'by_user' => 3]);
+        $r = CadenceAttestation::verify(null, '/content', $this->content_fields(), self::KEY);
+        $this->assertFalse($r['ok']);
+        $this->assertSame('exempt_expired', $r['branch']);
+        $this->assertSame($set_at + CadenceKey::UNSIGNED_OK_TTL, CadenceKey::unsigned_ok(self::KEY)['expires_at']);
+    }
+
+    /**
+     * THE TWIN: a live exemption still exempts, a legacy record inside its TTL
+     * included, and a freshly set one expires one TTL from now.
+     */
+    public function test_a_live_exemption_still_exempts_an_absent_header(): void {
+        $this->exemption(['set_at' => time() - CadenceKey::UNSIGNED_OK_TTL + 60, 'by_user' => 3]);
+        $legacy = CadenceAttestation::verify(null, '/content', $this->content_fields(), self::KEY);
+        $this->assertTrue($legacy['ok'], $legacy['reason'] ?? '');
+        $this->assertSame('exempt', $legacy['attestation']);
+
+        CadenceKey::set_unsigned_ok(self::KEY, true, 3);
+        $flag = CadenceKey::unsigned_ok(self::KEY);
+        $this->assertSame($flag['set_at'] + CadenceKey::UNSIGNED_OK_TTL, $flag['expires_at']);
+        $fresh = CadenceAttestation::verify(null, '/content', $this->content_fields(), self::KEY);
+        $this->assertTrue($fresh['ok'], $fresh['reason'] ?? '');
+        $this->assertSame('exempt', $fresh['attestation']);
     }
 
     /**
@@ -1192,6 +1248,8 @@ final class AttestationTest extends TestCase {
             'status'    => 'draft',
             'title'     => 'T',
             'content'   => 'C',
+            'site'      => 'example.test',
+            'issued_at' => CadenceAttest::issued_at(),
             'declared'  => ['multilingual' => false],
         ], static fn (string $c): bool => true, ['post'], null, self::KEY, null);
 
@@ -1219,6 +1277,8 @@ final class AttestationTest extends TestCase {
             'status'    => 'draft',
             'title'     => 'T',
             'content'   => 'C',
+            'site'      => 'example.test',
+            'issued_at' => CadenceAttest::issued_at(),
             'declared'  => ['multilingual' => false],
         ];
         $r = CadenceContentRequest::run($body, static fn (string $c): bool => true, ['post'],
@@ -1250,6 +1310,7 @@ final class AttestationTest extends TestCase {
     public function test_every_branch_reaches_the_reply_body_through_the_route(): void {
         $body = ['piece_id' => 'p-1', 'language' => 'en', 'post_type' => 'post',
                  'status' => 'draft', 'title' => 'T', 'content' => 'C',
+                 'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
                  'declared' => ['multilingual' => true, 'languages' => ['en']]];
         $fields = CadenceAttest::fields('/content', $body);
         $good   = $this->signed('/content', $fields);
@@ -1299,6 +1360,7 @@ final class AttestationTest extends TestCase {
 
         $body = ['piece_id' => 'p-1', 'language' => 'en', 'post_type' => 'page',
                  'status' => 'draft', 'title' => 'T', 'content' => 'C',
+                 'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
                  'declared' => ['multilingual' => true, 'languages' => ['en']]];
         $r = CadenceContentRequest::run($body, static fn (string $c): bool => false, ['post'],
             null, self::KEY,
@@ -1317,6 +1379,7 @@ final class AttestationTest extends TestCase {
     public function test_an_attested_publish_writes_and_reports_verified(): void {
         $body = ['piece_id' => 'p-1', 'language' => 'en', 'post_type' => 'post',
                  'status' => 'draft', 'title' => 'T', 'content' => 'C',
+                 'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
                  'declared' => ['multilingual' => true, 'languages' => ['en']]];
         $r = CadenceContentRequest::run($body, static fn (string $c): bool => false, null,
             null, self::KEY,
@@ -1340,6 +1403,7 @@ final class AttestationTest extends TestCase {
         CadenceKey::set_unsigned_ok(self::KEY, true, 1);
         $body = ['piece_id' => 'p-1', 'language' => 'en', 'post_type' => 'post',
                  'status' => 'draft', 'title' => 'T', 'content' => 'C',
+                 'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
                  'declared' => ['multilingual' => true, 'languages' => ['en']]];
         $r = CadenceContentRequest::run($body, static fn (string $c): bool => false, null,
             null, self::KEY, null);
@@ -1390,6 +1454,7 @@ final class AttestationTest extends TestCase {
     public function test_a_rewrite_reports_the_attestation_that_let_it_through(): void {
         $body = ['piece_id' => 'p-1', 'language' => 'en', 'post_type' => 'post',
                  'status' => 'draft', 'title' => 'T', 'content' => 'C',
+                 'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
                  'declared' => ['multilingual' => true, 'languages' => ['en']]];
         $published = CadenceContentRequest::run($body, static fn (string $c): bool => true,
             null, null, self::KEY,

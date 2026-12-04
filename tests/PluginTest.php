@@ -159,6 +159,7 @@ final class PluginTest extends TestCase {
         $made = ($this->routes['/content']['callback'])(new WP_REST_Request([
             'piece_id' => 'p-1', 'post_type' => 'post', 'status' => 'draft',
             'title' => 'T', 'content' => 'C', 'language' => 'en',
+            'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
             'declared' => ['multilingual' => true, 'languages' => ['en']]], $this->key($k)));
         [$body, $headers] = $this->signed_rewrite($k, ['piece_id' => 'p-1',
                  'post_id' => $made->get_data()['post_id'],
@@ -228,6 +229,7 @@ final class PluginTest extends TestCase {
         $this->assertIsArray($key, is_string($key) ? $key : '');
         $body = ['piece_id' => 'p-3', 'post_type' => 'post', 'status' => 'draft',
                  'title' => 'T', 'content' => 'C', 'language' => 'en',
+                 'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
                  'declared' => ['multilingual' => true, 'languages' => ['en']]];
 
         $made = ($this->routes['/content']['callback'])(new WP_REST_Request($body, $this->key($key)));
@@ -269,13 +271,15 @@ final class PluginTest extends TestCase {
         $call = $this->routes['/content']['callback'];
         $body = ['piece_id' => 'p-1', 'post_type' => 'post', 'status' => 'draft',
                  'title' => 'T', 'content' => 'C', 'language' => 'en',
+                 'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
                  'declared' => ['multilingual' => true, 'languages' => ['en']]];
 
         $made = $call(new WP_REST_Request($body));
         $this->assertSame(201, $made->get_status());
         $this->assertTrue($made->get_data()['created']);
 
-        $again = $call(new WP_REST_Request($body));
+        // A RETRY, re-signed as Cadence re-signs one: the same body twice is spent.
+        $again = $call(new WP_REST_Request(['issued_at' => CadenceAttest::issued_at()] + $body));
         $this->assertSame(200, $again->get_status());
         $this->assertFalse($again->get_data()['created']);
         $this->assertSame($made->get_data()['post_id'], $again->get_data()['post_id']);
@@ -296,6 +300,7 @@ final class PluginTest extends TestCase {
         $response = ($this->routes['/content']['callback'])(new WP_REST_Request([
             'piece_id' => 'p-2', 'post_type' => 'post', 'status' => 'draft',
             'title' => 'T', 'content' => 'C', 'language' => 'en',
+            'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
             'declared' => ['multilingual' => true, 'languages' => ['en', 'it']],
         ]));
         $body = $response->get_data();
@@ -387,6 +392,7 @@ final class PluginTest extends TestCase {
             'trid' => 5, 'create_group' => false,
             'source' => ['post_id' => 1, 'language_code' => 'en',
                          'element_type' => 'post_page', 'source_language_code' => null],
+            'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
             'translations' => [['post_id' => 2, 'language_code' => 'de',
                                 'element_type' => 'post_page', 'source_language_code' => 'en']],
         ]));
@@ -405,6 +411,7 @@ final class PluginTest extends TestCase {
             'trid' => 5, 'create_group' => false,
             'source' => ['post_id' => 1, 'language_code' => 'en',
                          'element_type' => 'post_page', 'source_language_code' => null],
+            'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
             'translations' => [['post_id' => 2, 'language_code' => 'de',
                                 'element_type' => 'post_page', 'source_language_code' => 'en']],
         ]));
@@ -479,6 +486,7 @@ final class PluginTest extends TestCase {
             $made = $publish(new WP_REST_Request([
                 'piece_id' => $piece, 'post_type' => 'post', 'status' => 'draft',
                 'title' => 'T-' . $language, 'content' => 'C', 'language' => $language,
+                'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
                 'declared' => ['multilingual' => true, 'languages' => ['en', 'de']]]));
             $this->assertSame(201, $made->get_status(), $language);
             $ids[$language] = $made->get_data()['post_id'];
@@ -500,6 +508,7 @@ final class PluginTest extends TestCase {
             'piece_id' => 'piece-en', 'trid' => null, 'create_group' => true,
             'source' => ['post_id' => $ids['en'], 'language_code' => 'en',
                          'element_type' => 'post_post', 'source_language_code' => null],
+            'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
             'translations' => [['post_id' => $ids['de'], 'language_code' => 'de',
                                 'element_type' => 'post_post', 'source_language_code' => 'en']],
         ]));
@@ -528,6 +537,7 @@ final class PluginTest extends TestCase {
         $body = ['trid' => null, 'create_group' => true,
                  'source' => ['post_id' => 41, 'language_code' => 'en',
                               'element_type' => 'post_page', 'source_language_code' => null],
+                 'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
                  'translations' => [['post_id' => 42, 'language_code' => 'de',
                                      'element_type' => 'post_page', 'source_language_code' => 'en']]];
 
@@ -565,6 +575,7 @@ final class PluginTest extends TestCase {
         $body = ['trid' => null, 'create_group' => true,
                  'source' => ['post_id' => 41, 'language_code' => 'en',
                               'element_type' => 'post_page', 'source_language_code' => null],
+                 'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
                  'translations' => [['post_id' => 42, 'language_code' => 'de',
                                      'element_type' => 'post_page', 'source_language_code' => 'en']]];
 
@@ -592,6 +603,7 @@ final class PluginTest extends TestCase {
             'trid' => null, 'create_group' => true,
             'source' => ['post_id' => 43, 'language_code' => 'en',
                          'element_type' => 'post_post', 'source_language_code' => null],
+            'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
             'translations' => [['post_id' => 44, 'language_code' => 'de',
                                 'element_type' => 'post_post', 'source_language_code' => 'en']],
         ], $header));
@@ -614,7 +626,8 @@ final class PluginTest extends TestCase {
         $call = $this->routes['/content']['callback'];
         $header = $this->key(CadenceKey::issue('tenant-a', ['content.publish'], 7, ['post']));
         $body = ['piece_id' => 'p-1', 'status' => 'draft', 'title' => 'T', 'content' => 'C',
-                 'language' => 'en', 'declared' => ['multilingual' => true, 'languages' => ['en']]];
+                 'language' => 'en', 'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
+                 'declared' => ['multilingual' => true, 'languages' => ['en']]];
 
         $refused = $call(new WP_REST_Request($body + ['post_type' => 'page'], $header));
         $this->assertSame(403, $refused->get_status());
@@ -641,6 +654,7 @@ final class PluginTest extends TestCase {
         $made = ($this->routes['/content']['callback'])(new WP_REST_Request([
             'piece_id' => 'p-1', 'post_type' => 'page', 'status' => 'draft', 'title' => 'T',
             'content' => 'C', 'language' => 'en',
+            'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
             'declared' => ['multilingual' => true, 'languages' => ['en']]], $header));
 
         $this->assertSame(201, $made->get_status(), (string) ($made->get_data()['reason'] ?? ''));
@@ -668,6 +682,7 @@ final class PluginTest extends TestCase {
             $made = $publish(new WP_REST_Request([
                 'piece_id' => $piece, 'post_type' => 'post', 'status' => 'draft',
                 'title' => 'T-' . $language, 'content' => 'C', 'language' => $language,
+                'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
                 'declared' => ['multilingual' => true, 'languages' => ['en', 'de']]], $a));
             $this->assertSame(201, $made->get_status(), $language);
             $ids[$language] = $made->get_data()['post_id'];
@@ -675,6 +690,7 @@ final class PluginTest extends TestCase {
         $plan = ['piece_id' => 'piece-en', 'trid' => null, 'create_group' => true,
                  'source' => ['post_id' => $ids['en'], 'language_code' => 'en',
                               'element_type' => 'post_post', 'source_language_code' => null],
+                 'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
                  'translations' => [['post_id' => $ids['de'], 'language_code' => 'de',
                                      'element_type' => 'post_post', 'source_language_code' => 'en']]];
         $link = $this->route[2]['callback'];
@@ -696,8 +712,8 @@ final class PluginTest extends TestCase {
         $this->assertSame([], WpStub::$writes, "a second tenant's key linked these posts anyway");
 
         // THE ACCEPT-PROOF: tenant A links its own pieces, through the same
-        // route, with the same plan.
-        $linked = $link(new WP_REST_Request($plan, $a));
+        // route, with the same plan, re-signed: B's refused request spent it.
+        $linked = $link(new WP_REST_Request(['issued_at' => CadenceAttest::issued_at()] + $plan, $a));
         $this->assertSame(200, $linked->get_status(), (string) ($linked->get_data()['reason'] ?? ''));
         $this->assertSame(2, $linked->get_data()['written']);
         $this->assertCount(2, WpStub::$writes);
@@ -728,6 +744,7 @@ final class PluginTest extends TestCase {
         $made = $publish(new WP_REST_Request([
             'piece_id' => 'a-en', 'post_type' => 'post', 'status' => 'draft',
             'title' => 'T', 'content' => 'C', 'language' => 'en',
+            'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
             'declared' => ['multilingual' => true, 'languages' => ['en', 'de']]], $a));
         $this->assertSame(201, $made->get_status());
         $theirs = $made->get_data()['post_id'];
@@ -735,6 +752,7 @@ final class PluginTest extends TestCase {
         $mine = $publish(new WP_REST_Request([
             'piece_id' => 'b-de', 'post_type' => 'post', 'status' => 'draft',
             'title' => 'T', 'content' => 'C', 'language' => 'de',
+            'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
             'declared' => ['multilingual' => true, 'languages' => ['en', 'de']]], $b));
         $this->assertSame(201, $mine->get_status());
 
@@ -752,6 +770,7 @@ final class PluginTest extends TestCase {
             $plan = ['trid' => null, 'create_group' => true,
                      'source' => ['post_id' => $probe, 'language_code' => 'en',
                                   'element_type' => 'post_post', 'source_language_code' => null],
+                     'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
                      'translations' => [['post_id' => $mine->get_data()['post_id'],
                                          'language_code' => 'de', 'element_type' => 'post_post',
                                          'source_language_code' => 'en']]];
@@ -796,6 +815,7 @@ final class PluginTest extends TestCase {
         $this->assertIsArray($b, is_string($b) ? $b : '');
         $publish = $this->routes['/content']['callback'];
         $piece = ['piece_id' => 'shared-slug', 'language' => 'en',
+                  'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
                   'declared' => ['multilingual' => true, 'languages' => ['en']]];
 
         $made = $publish(new WP_REST_Request($piece + ['post_type' => 'page', 'status' => 'draft',
@@ -864,6 +884,7 @@ final class PluginTest extends TestCase {
         $made = ($this->routes['/content']['callback'])(new WP_REST_Request([
             'piece_id' => 'piece-a', 'post_type' => 'post', 'status' => 'draft',
             'title' => "A's title", 'content' => "<p>A's body.</p>", 'language' => 'en',
+            'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
             'declared' => ['multilingual' => true, 'languages' => ['en']]], $this->key($a)));
         $this->assertSame(201, $made->get_status(), (string) ($made->get_data()['reason'] ?? ''));
         $mine = $made->get_data()['post_id'];
@@ -906,6 +927,7 @@ final class PluginTest extends TestCase {
         $made = ($this->routes['/content']['callback'])(new WP_REST_Request([
             'piece_id' => 'piece-a', 'post_type' => 'post', 'status' => 'draft',
             'title' => 'T', 'content' => 'C', 'language' => 'en',
+            'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
             'declared' => ['multilingual' => true, 'languages' => ['en']]], $this->key($a)));
         $this->assertSame(201, $made->get_status());
         WpStub::add_post(5000, 'post', 'en', null);
@@ -917,6 +939,7 @@ final class PluginTest extends TestCase {
         $own = ($this->routes['/content']['callback'])(new WP_REST_Request([
             'piece_id' => 'piece-a', 'post_type' => 'post', 'status' => 'draft',
             'title' => 'T', 'content' => 'C', 'language' => 'en',
+            'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
             'declared' => ['multilingual' => true, 'languages' => ['en']]], $this->key($b)));
         $this->assertSame(201, $own->get_status());
         WpStub::$posts[$own->get_data()['post_id']]['post_status'] = 'trash';
@@ -929,7 +952,7 @@ final class PluginTest extends TestCase {
                    'title' => 'X', 'content' => '<p>X</p>']
                 : ['piece_id' => 'piece-a', 'post_id' => $id, 'old_slug' => 'a', 'slug' => 'b',
                    'overwrite_adopted' => true, 'site' => CadenceAttestation::site(),
-                   'issued_at' => gmdate('Y-m-d\TH:i:s\Z')];
+                   'issued_at' => CadenceAttest::issued_at()];
             $headers = $this->key($b) + [strtolower(CadenceAttestation::HEADER) =>
                 CadenceAttest::header($route, CadenceAttest::fields($route, $body), $b['id'])];
             WpStub::$updated = [];
@@ -960,6 +983,7 @@ final class PluginTest extends TestCase {
         $own = ($this->routes['/content']['callback'])(new WP_REST_Request([
             'piece_id' => 'piece-a', 'post_type' => 'post', 'status' => 'draft',
             'title' => 'T', 'content' => 'C', 'language' => 'en',
+            'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
             'declared' => ['multilingual' => true, 'languages' => ['en']]], $this->key($b)));
         $this->assertSame(201, $own->get_status());
         $id = $own->get_data()['post_id'];
@@ -971,7 +995,7 @@ final class PluginTest extends TestCase {
                    'title' => 'X', 'content' => '<p>X</p>']
                 : ['piece_id' => 'piece-a', 'post_id' => $post_id, 'old_slug' => 'a', 'slug' => 'b',
                    'overwrite_adopted' => true, 'site' => CadenceAttestation::site(),
-                   'issued_at' => gmdate('Y-m-d\TH:i:s\Z')];
+                   'issued_at' => CadenceAttest::issued_at()];
             $headers = $this->key($b) + [strtolower(CadenceAttestation::HEADER) =>
                 CadenceAttest::header($route, CadenceAttest::fields($route, $body), $b['id'])];
             WpStub::$updated = [];
@@ -1005,6 +1029,7 @@ final class PluginTest extends TestCase {
         $own = ($this->routes['/content']['callback'])(new WP_REST_Request([
             'piece_id' => 'piece-a', 'post_type' => 'post', 'status' => 'draft',
             'title' => 'T', 'content' => 'C', 'language' => 'en',
+            'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
             'declared' => ['multilingual' => true, 'languages' => ['en']]], $this->key($b)));
         $id = $own->get_data()['post_id'];
         foreach (CadenceAdoptRequest::STATUSES as $status) {
@@ -1014,7 +1039,7 @@ final class PluginTest extends TestCase {
                    'title' => 'X', 'content' => '<p>X</p>']
                 : ['piece_id' => 'piece-a', 'post_id' => $id, 'old_slug' => 'a', 'slug' => 'b',
                    'overwrite_adopted' => true, 'site' => CadenceAttestation::site(),
-                   'issued_at' => gmdate('Y-m-d\TH:i:s\Z')];
+                   'issued_at' => CadenceAttest::issued_at()];
             $headers = $this->key($b) + [strtolower(CadenceAttestation::HEADER) =>
                 CadenceAttest::header($route, CadenceAttest::fields($route, $body), $b['id'])];
             $r = ($this->routes[$route]['callback'])(new WP_REST_Request($body, $headers));
@@ -1126,7 +1151,7 @@ final class PluginTest extends TestCase {
 
     private function adopt_at(string $route, array $key, int $id): WP_REST_Response {
         $body = ['piece_id' => 'piece-b', 'site' => CadenceAttestation::site(),
-                 'issued_at' => gmdate('Y-m-d\TH:i:s\Z')]
+                 'issued_at' => CadenceAttest::issued_at()]
             + ($route === '/adopt' ? ['post_id' => $id, 'language' => 'en']
                                    : ['link' => 'https://example.test/?p=' . $id]);
         $headers = $this->key($key) + [strtolower(CadenceAttestation::HEADER) =>
@@ -1136,7 +1161,7 @@ final class PluginTest extends TestCase {
 
     private function release_at(array $key, int $id): WP_REST_Response {
         $body = ['piece_id' => 'piece-x', 'post_id' => $id, 'site' => CadenceAttestation::site(),
-                 'issued_at' => gmdate('Y-m-d\TH:i:s\Z')];
+                 'issued_at' => CadenceAttest::issued_at()];
         $headers = $this->key($key) + [strtolower(CadenceAttestation::HEADER) =>
             CadenceAttest::header('/adopt/release', CadenceAttest::fields('/adopt/release', $body), $key['id'])];
         return ($this->routes['/adopt/release']['callback'])(new WP_REST_Request($body, $headers));
@@ -1186,5 +1211,37 @@ final class PluginTest extends TestCase {
         $written = ($replace['callback'])(new WP_REST_Request($rewrite, $wide_headers));
         $this->assertSame(200, $written->get_status(), (string) ($written->get_data()['reason'] ?? ''));
         $this->assertSame('Rewritten', WpStub::$posts[41]['post_title']);
+    }
+
+    /**
+     * EVERY ROUTE REFUSES PLAIN HTTP IN ITS PERMISSION CALLBACK, before the
+     * key is read: `https_required`, 403. The callback is what every route
+     * match runs, whatever case the path was sent in (WordPress matches
+     * `/Cadence/V1/content` to `/content`), so the route's text decides nothing.
+     */
+    public function test_every_route_refuses_plain_http_whatever_the_case_of_its_path(): void {
+        $key = $this->key(CadenceKey::issue('tenant-a',
+            ['content.publish', 'content.replace', 'translation.link', 'content.adopt'], 7));
+        $body = ['post_id' => 41, 'source' => ['post_id' => 1], 'translations' => [['post_id' => 2]]];
+        $this->assertCount(10, $this->routes);
+        foreach ($this->routes as $path => $args) {
+            $request = new WP_REST_Request($body, $key);
+            $request->route = '/Cadence/V1' . strtoupper($path);
+            WpStub::$ssl = false;
+            $r = ($args['permission_callback'])($request);
+            $this->assertInstanceOf(WP_Error::class, $r, $path);
+            $this->assertSame('https_required', $r->get_error_code(), $path);
+            $this->assertSame(['status' => 403], $r->get_error_data(), $path);
+            // BEFORE THE KEY IS READ: no key, and a key that is not one, are
+            // refused for HTTP and not for the key.
+            foreach ([WP_REST_Request::NO_KEY, [strtolower(CadenceKey::HEADER) => 'not-a-key']] as $headers) {
+                $bare = new WP_REST_Request($body, $headers);
+                $this->assertSame('https_required', ($args['permission_callback'])($bare)->get_error_code(), $path);
+            }
+
+            // THE TWIN: the same request over HTTPS is let through.
+            WpStub::$ssl = true;
+            $this->assertTrue(($args['permission_callback'])($request), $path);
+        }
     }
 }

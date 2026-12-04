@@ -47,7 +47,7 @@ final class ReadRequestTest extends TestCase {
     private function read(array $body = [], ?string $key_id = CadenceAttest::KEY_ID,
                           $attestation = self::SIGN, ?array $post_types = null): array {
         $body = array_merge(['link' => 'https://example.test/?p=' . self::ID,
-                             'site' => 'example.test', 'issued_at' => self::now()], $body);
+                             'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at()], $body);
         return CadenceReadRequest::run($body, $post_types, $key_id,
             $attestation === self::SIGN
                 ? CadenceAttest::header('/content/read', $body, $key_id)
@@ -320,5 +320,24 @@ final class ReadRequestTest extends TestCase {
         $r = $this->read();
         $this->assertFalse($r['ok']);
         $this->assertSame('group_unknown', $r['code']);
+    }
+
+    /**
+     * THE SAME SIGNED READ TWICE: the second is `request_spent` and reads no
+     * post. A captured read would otherwise answer the post's current text to
+     * whoever holds it, for the rest of the window.
+     */
+    #[Group('wpml')]
+    public function test_the_same_signed_read_twice_is_spent_and_reads_nothing(): void {
+        $this->post();
+        $at = CadenceAttest::issued_at();
+        $this->assertTrue($this->read(['issued_at' => $at])['ok']);
+        WpStub::$reads = [];
+
+        $r = $this->read(['issued_at' => $at]);
+        $this->assertSame(CadenceAttestation::SPENT_CODE, $r['code'] ?? null, $r['reason'] ?? '');
+        $this->assertSame(409, CadenceRestRoute::respond($r)['status']);
+        $this->assertArrayNotHasKey('report', $r);
+        $this->assertSame([], self::post_reads());
     }
 }

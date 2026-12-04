@@ -64,6 +64,7 @@ final class LinkRequestTest extends TestCase {
                 ['post_id' => 2, 'language_code' => 'de',
                  'element_type' => 'post_page', 'source_language_code' => 'en'],
             ],
+            'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
         ], $over);
     }
 
@@ -542,6 +543,27 @@ final class LinkRequestTest extends TestCase {
                 $this->ours(1, 2);
                 return $this->plan(['trid' => null, 'create_group' => true]);
             },
+            'link_wrong_site' => function () {
+                $this->twoPosts(5);
+                return $this->plan(['site' => 'other.test']);
+            },
+            'link_expired' => function () {
+                $this->twoPosts(5);
+                return $this->plan(['issued_at' => gmdate('Y-m-d\\TH:i:s\\Z', time() - 301)]);
+            },
+            // SPENT BY A REFUSAL: the first presentation names posts the site
+            // does not hold yet, so it writes nothing and still spends the plan.
+            'request_spent' => function () {
+                $plan = $this->plan();
+                $this->link($plan, null);
+                $this->twoPosts(5);
+                return $plan;
+            },
+            'spend_failed' => function () {
+                $this->twoPosts(5);
+                $GLOBALS['wpdb']->fails_on = 'INSERT IGNORE';
+                return $this->plan();
+            },
         ];
 
         // WHICH KEY IS ASKING. Every cause needs a caller with an identity now,
@@ -584,7 +606,7 @@ final class LinkRequestTest extends TestCase {
             $this->assertSame($expected, $r['code'] ?? null, $expected);
             $seen[] = $r['code'];
         }
-        // Thirteen causes, thirteen codes: a mapping that collapsed two of them
+        // Seventeen causes, seventeen codes: a mapping that collapsed two of them
         // would still pass every assertion above if both expectations were changed
         // together, and the caller could no longer tell them apart. The count is the
         // union of branches that each added to it -- eight after the scope
@@ -595,10 +617,12 @@ final class LinkRequestTest extends TestCase {
         // verified an attestation over the plan, and thirteen once the plan's
         // language was checked against the site's -- a check that only became
         // reachable once the create path stopped refusing every real post.
+        // Seventeen once the plan signed its site and instant (two codes) and
+        // was spent once (two more: spent, and a ledger that could not record it).
         // So it is asserted against `REFUSAL_CODES` rather than retyped
         // from any of them.
-        $this->assertCount(13, array_unique($seen));
-        $this->assertSame(13, count(CadenceLinkRequest::REFUSAL_CODES));
+        $this->assertCount(17, array_unique($seen));
+        $this->assertSame(17, count(CadenceLinkRequest::REFUSAL_CODES));
 
         // AND THE PUBLISHED LIST IS THAT LIST. `REFUSAL_CODES` is what the REST
         // layer maps to HTTP statuses; if a further refusal is added here and
@@ -763,8 +787,8 @@ final class LinkRequestTest extends TestCase {
                      'source_language_code' => 'en'],
         ];
         $signed = $this->plan(['translations' => $members]);
-        $reordered = $this->plan(['translations' => ['it' => $members['it'],
-                                                     'de' => $members['de']]]);
+        $reordered = array_merge($signed, ['translations' => ['it' => $members['it'],
+                                                              'de' => $members['de']]]);
         $this->assertNotSame(array_keys($signed['translations']),
             array_keys($reordered['translations']),
             'both bodies are in one order, so this proves nothing');
@@ -1381,7 +1405,8 @@ final class LinkRequestTest extends TestCase {
         // post under test is the absent one, and a fixture where another post fires
         // first would prove nothing about it.
         $typed = $this->link($plan, ['page']);
-        $untyped = $this->link($plan, null);
+        // Re-signed: the first call spent this plan.
+        $untyped = $this->link(['issued_at' => CadenceAttest::issued_at()] + $plan, null);
 
         $this->assertSame('bad_plan', $typed['code'], $typed['reason'] ?? '');
         $this->assertStringContainsString('does not exist', $typed['reason']);
@@ -1885,5 +1910,50 @@ final class LinkRequestTest extends TestCase {
                 'a scoped key got a different sentence than the ordinary out-of-scope refusal');
             $this->assertSame([], WpStub::$writes, "a $type was written to despite the refusal");
         }
+    }
+
+    /** A PLAN SIGNED FOR ANOTHER SITE links nothing, though its posts agree. */
+    public function test_a_plan_signed_for_another_site_writes_nothing(): void {
+        $this->twoPosts(5);
+        $r = $this->link($this->plan(['site' => 'other.test']), null);
+        $this->assertSame('link_wrong_site', $r['code'] ?? null, $r['reason'] ?? '');
+        $this->assertSame(403, CadenceRestRoute::respond($r)['status']);
+        $this->assertSame([], WpStub::$writes);
+    }
+
+    /** A PLAN OUTSIDE THE WINDOW links nothing; its twin, 299 seconds old, links. */
+    #[Group('wpml')]
+    public function test_a_plan_outside_the_window_writes_nothing(): void {
+        $this->twoPosts(5);
+        foreach ([-301, 301] as $offset) {
+            $r = $this->link($this->plan(['issued_at' => gmdate('Y-m-d\TH:i:s\Z', time() + $offset)]), null);
+            $this->assertSame('link_expired', $r['code'] ?? null, (string) $offset);
+            $this->assertSame(403, CadenceRestRoute::respond($r)['status']);
+        }
+        $this->assertSame([], WpStub::$writes);
+        $twin = $this->link($this->plan(['issued_at' => gmdate('Y-m-d\TH:i:s\Z', time() - 299)]), null);
+        $this->assertTrue($twin['ok'], $twin['reason'] ?? '');
+    }
+
+    /**
+     * THE SAME SIGNED PLAN TWICE: the second is `request_spent`, writes nothing
+     * and reads no post. A captured plan would otherwise re-link a group an
+     * editor has since split.
+     */
+    #[Group('wpml')]
+    public function test_the_same_signed_plan_twice_is_spent_and_writes_nothing(): void {
+        $this->twoPosts(5);
+        $plan = $this->plan();
+        $this->assertTrue($this->link($plan, null)['ok']);
+        WpStub::$writes = [];
+        WpStub::$reads = [];
+
+        $r = $this->link($plan, null);
+        $this->assertSame(CadenceAttestation::SPENT_CODE, $r['code'] ?? null, $r['reason'] ?? '');
+        $this->assertSame(409, CadenceRestRoute::respond($r)['status']);
+        $this->assertSame([], WpStub::$writes);
+        // Leaving out the key store and the site address, both read before the spend.
+        unset(WpStub::$reads['get_option:' . CadenceKey::OPTION], WpStub::$reads['get_option:home']);
+        $this->assertSame([], WpStub::$reads, 'the replay read the site');
     }
 }

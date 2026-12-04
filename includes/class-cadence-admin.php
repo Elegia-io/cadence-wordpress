@@ -332,6 +332,10 @@ final class CadenceAdmin {
                     ? ' by ' . esc_html(get_the_author_meta('display_name', $flag['by_user'])
                                         ?: '#' . $flag['by_user'])
                     : '')
+                . (time() >= $flag['expires_at']
+                    ? '; it EXPIRED ' . esc_html(date_i18n('Y-m-d H:i', $flag['expires_at']))
+                      . ' and an unsigned request is now refused'
+                    : '; it expires ' . esc_html(date_i18n('Y-m-d H:i', $flag['expires_at'])))
                 . '. A request that carries a BAD signature is still refused.'
                 . '</p></div>';
         }

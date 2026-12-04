@@ -49,6 +49,7 @@ final class ReplaceRequestTest extends TestCase {
             'status'      => 'draft',
             'title'       => 'The original',
             'content'     => '<p>Original body.</p>',
+            'site' => CadenceAttestation::site(), 'issued_at' => CadenceAttest::issued_at(),
         ], $over);
         $r = CadenceContentRequest::run($body,
             // A KEY HOLDING `content.replace`, throughout this file. What is
@@ -70,6 +71,8 @@ final class ReplaceRequestTest extends TestCase {
             $key_id,
             CadenceAttest::header('/content', CadenceAttest::fields('/content', $body), $key_id));
         $this->assertTrue($r['ok'], $r['reason'] ?? '');
+        // The publish's spend is setup: the query log is the rewrite's own.
+        $GLOBALS['wpdb']->log = [];
         if (!isset($over['status'])) {
             WpStub::$posts[$r['post_id']]['post_status'] = 'publish';
         }

@@ -41,6 +41,7 @@ final class ContentRequestTest extends TestCase {
             'status'    => 'draft',
             'title'     => 'A title',
             'content'   => '<p>Body.</p>',
+            'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
         ], $over);
     }
 
@@ -1058,5 +1059,64 @@ final class ContentRequestTest extends TestCase {
         $this->assertSame($content, $post['post_content']);
         $this->assertSame($piece, WpStub::$meta[$r['post_id']][CadenceContentRequest::META]);
         $this->assertSame(CadenceRevision::of($title, $content), $r['revision']);
+    }
+
+    /**
+     * WHICH SITE THE BODY WAS SIGNED FOR. A tenant's public key pasted on two
+     * sites would otherwise let a body signed for one publish on the other.
+     */
+    public function test_a_publish_signed_for_another_site_is_refused_and_writes_nothing(): void {
+        $r = $this->publish($this->body(['site' => 'other.test']));
+        $this->assertFalse($r['ok']);
+        $this->assertSame('publish_wrong_site', $r['code'] ?? null, $r['reason'] ?? '');
+        $this->assertSame(403, CadenceRestRoute::respond($r)['status']);
+        $this->assertSame([], WpStub::$inserted);
+    }
+
+    /** AND WHEN. A body signed 301 seconds ago, or 301 ahead, is outside the window. */
+    #[Group('wpml')]
+    public function test_a_publish_outside_the_window_is_expired_and_writes_nothing(): void {
+        foreach ([-301, 301] as $offset) {
+            $r = $this->publish($this->body(['issued_at' => gmdate('Y-m-d\TH:i:s\Z', time() + $offset)]));
+            $this->assertSame('publish_expired', $r['code'] ?? null, (string) $offset);
+            $this->assertSame(403, CadenceRestRoute::respond($r)['status']);
+        }
+        $this->assertSame([], WpStub::$inserted);
+        // THE TWIN: 299 seconds old is inside it.
+        $twin = $this->publish($this->body(['issued_at' => gmdate('Y-m-d\TH:i:s\Z', time() - 299)]));
+        $this->assertTrue($twin['ok'], $twin['reason'] ?? '');
+    }
+
+    /**
+     * AND ONCE. The same signed body a second time is `request_spent`, and is
+     * not the idempotent repeat: that answer reads the site, and a replay is
+     * told nothing about it. The retry a caller means re-signs with a fresh
+     * `issued_at`, which is `test_the_same_piece_id_twice_creates_one_post`.
+     */
+    #[Group('wpml')]
+    public function test_the_same_signed_body_twice_is_spent_and_reads_nothing(): void {
+        $body = $this->body();
+        $this->assertTrue($this->publish($body)['ok']);
+        WpStub::$reads = [];
+        $GLOBALS['wpdb']->log = [];
+
+        $r = $this->publish($body);
+        $this->assertSame(CadenceAttestation::SPENT_CODE, $r['code'] ?? null, $r['reason'] ?? '');
+        $this->assertSame(409, CadenceRestRoute::respond($r)['status']);
+        $this->assertCount(1, WpStub::$inserted, 'the replay inserted a second post');
+        $this->assertArrayNotHasKey('post_id', $r, 'the replay was told which post the body made');
+        // Leaving out the key store the attestation reads and the site address
+        // the site check compares against: both run before the spend.
+        unset(WpStub::$reads['get_option:' . CadenceKey::OPTION], WpStub::$reads['get_option:home']);
+        $this->assertSame([], WpStub::$reads, 'the replay read the site');
+    }
+
+    /** A LEDGER THAT CANNOT RECORD THE SPEND SERVES NOTHING: unrecorded, it would serve twice. */
+    public function test_a_spend_the_site_cannot_record_is_refused_and_writes_nothing(): void {
+        $GLOBALS['wpdb']->fails_on = 'INSERT IGNORE';
+        $r = $this->publish($this->body());
+        $this->assertSame('spend_failed', $r['code'] ?? null, $r['reason'] ?? '');
+        $this->assertSame(503, CadenceRestRoute::respond($r)['status']);
+        $this->assertSame([], WpStub::$inserted);
     }
 }

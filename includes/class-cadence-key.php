@@ -731,9 +731,16 @@ final class CadenceKey {
         if (!is_array($flag) || !isset($flag['set_at'])) {
             return null;
         }
+        // A RECORD WRITTEN BEFORE THE EXPIRY EXISTED lapses one TTL after it was set.
+        $expires = isset($flag['expires_at']) ? (int) $flag['expires_at']
+            : (int) $flag['set_at'] + self::UNSIGNED_OK_TTL;
         return ['set_at' => (int) $flag['set_at'],
-                'by_user' => isset($flag['by_user']) ? (int) $flag['by_user'] : null];
+                'by_user' => isset($flag['by_user']) ? (int) $flag['by_user'] : null,
+                'expires_at' => $expires];
     }
+
+    /** How long the unsigned-publish exemption lasts once set: 30 days. */
+    public const UNSIGNED_OK_TTL = 30 * 86400;
 
     /**
      * Turn the unsigned-publish exemption on or off for one connector key.
@@ -755,8 +762,9 @@ final class CadenceKey {
             return true;
         }
         $keys[$id]['unsigned_ok'] = [
-            'set_at'  => time(),
-            'by_user' => self::user_id($by_user),
+            'set_at'     => time(),
+            'by_user'    => self::user_id($by_user),
+            'expires_at' => time() + self::UNSIGNED_OK_TTL,
         ];
         update_option(self::OPTION, $keys);
         return true;

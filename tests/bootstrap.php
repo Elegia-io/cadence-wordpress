@@ -367,7 +367,11 @@ final class WpStub {
         self::$reads[$what] = (self::$reads[$what] ?? 0) + 1;
     }
 
+    /** What `is_ssl()` answers. */
+    public static bool $ssl = true;
+
     public static function reset(): void {
+        self::$ssl = true;
         self::$trashed = [];
         self::$trash_fails = false;
         self::$home = 'https://example.test/';
@@ -520,7 +524,7 @@ final class WpdbStub {
         // with the unique `option_name`: one row inserted and 1 answered, or
         // the row already there and 0 answered. Never an update.
         if (preg_match("/\\AINSERT IGNORE INTO `wp_options` .*VALUES \\('([^']*)', '([^']*)'/s", $sql, $m) === 1) {
-            if (WpStub::$on_claim !== null) {
+            if (WpStub::$on_claim !== null && strncmp($m[1], CadenceAttestation::SPENT_PREFIX, 14) !== 0) {
                 $hook = WpStub::$on_claim;
                 WpStub::$on_claim = null;
                 $hook($m[1]);
@@ -530,6 +534,19 @@ final class WpdbStub {
             }
             WpStub::$options[$m[1]] = $m[2];
             return 1;
+        }
+        // THE SPENT LEDGER'S PRUNE: every `cadence_spent_` row whose expiry
+        // is below the bound, and no other option.
+        if (preg_match("/\\ADELETE FROM `wp_options` WHERE `option_name` LIKE 'cadence\\\\\\\\_spent\\\\\\\\_%' "
+                       . "AND CAST\\(`option_value` AS UNSIGNED\\) < (\\d+)\\z/s", $sql, $m) === 1) {
+            $gone = 0;
+            foreach (WpStub::$options as $name => $value) {
+                if (strncmp((string) $name, CadenceAttestation::SPENT_PREFIX, 14) === 0 && (int) $value < (int) $m[1]) {
+                    unset(WpStub::$options[$name]);
+                    $gone++;
+                }
+            }
+            return $gone;
         }
         // A COMPARE-AND-DELETE on one option: 1 when the row held that value
         // and is gone, 0 when it held another or was not there.
@@ -1061,9 +1078,10 @@ final class WP_Post {
     ) {}
 }
 
-/** WordPress's own error type, in the two respects anything here uses it. */
+/** WordPress's own error type, in the respects anything here uses it. */
 final class WP_Error {
-    public function __construct(private string $code = '', private string $message = '') {}
+    public function __construct(private string $code = '', private string $message = '', private $data = '') {}
+    public function get_error_data() { return $this->data; }
     public function get_error_message(): string { return $this->message; }
     public function get_error_code(): string { return $this->code; }
 }
@@ -1600,6 +1618,11 @@ function wp_check_for_changed_slugs(int $post_id, WP_Post $post, WP_Post $post_b
     WpStub::$changed_slugs[] = [$post_id, $post_before->post_name, $post->post_name];
 }
 
+/** Whether this request arrived over HTTPS: `WpStub::$ssl`, true unless a test says otherwise. */
+function is_ssl(): bool {
+    return WpStub::$ssl;
+}
+
 function register_rest_route(string $namespace, string $route, array $args = [], bool $override = false): bool {
     WpHooks::$routes[] = [$namespace, $route, $args];
     return true;
@@ -1652,6 +1675,9 @@ final class WP_REST_Request {
         }
     }
     public function get_json_params() { return $this->json; }
+    /** The route the request is for; a test sets it with `$route`. */
+    public string $route = '/cadence/v1/content';
+    public function get_route(): string { return $this->route; }
     public function get_header(string $name) {
         // WordPress normalises header names; so does this, so a test naming the
         // header as it travels on the wire asks the same question the route does.
@@ -1697,6 +1723,17 @@ require_once __DIR__ . '/wpml-setup-option.php';
  * bytes would be a second implementation nobody checks.
  */
 final class CadenceAttest {
+
+    private static int $issued = 0;
+
+    /**
+     * A FRESH `issued_at`, inside the window and different on every call: a
+     * re-signed request is a new request to the spent ledger, as Cadence's
+     * retry is. Two bodies built in one second would otherwise be one.
+     */
+    public static function issued_at(): string {
+        return gmdate('Y-m-d\\TH:i:s\\Z', time() - (self::$issued++ % 250));
+    }
 
     /** The connector key the suite's signed requests authenticate as. */
     public const KEY_ID = 'ca11ab1e0000key1';
@@ -1808,7 +1845,7 @@ final class CadenceAttest {
             // rendering at all; it signs the empty group rather than throwing,
             // because what those tests assert is that the plan is refused FIRST
             // and this header is never read.
-            $fields = ['trid' => '', 'create_group' => 'false', 'piece_id' => ''];
+            $fields = ['trid' => '', 'create_group' => 'false', 'piece_id' => '', 'site' => '', 'issued_at' => ''];
         }
         return self::header('/translation-group', $fields, $key_id, $kid);
     }

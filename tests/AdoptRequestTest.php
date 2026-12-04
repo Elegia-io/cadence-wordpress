@@ -31,12 +31,12 @@ final class AdoptRequestTest extends TestCase {
 
     private static function body(array $over = []): array {
         return array_merge(['piece_id' => 'piece-new', 'post_id' => 41, 'language' => 'en',
-                            'site' => 'example.test', 'issued_at' => self::now()], $over);
+                            'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at()], $over);
     }
 
     private static function preview_body(array $over = []): array {
         return array_merge(['piece_id' => 'piece-new', 'link' => 'https://example.test/?p=41',
-                            'site' => 'example.test', 'issued_at' => self::now()], $over);
+                            'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at()], $over);
     }
 
     /** A post as the site holds it. `status` fills both spellings the stubs read. */
@@ -786,20 +786,23 @@ final class AdoptRequestTest extends TestCase {
     }
 
     /**
-     * THE PINNED RESIDUAL. A signed `/adopt` body replayed inside its window,
-     * on the same site, after a release let the post go, adopts it again. The
-     * window is 300 s either side of the site's clock; past it the same bytes
-     * are `adopt_expired`.
+     * THE RESIDUAL, CLOSED. A signed `/adopt` body replayed inside its window,
+     * on the same site, after a release let the post go, is `request_spent`
+     * and adopts nothing; its twin, the same adoption re-signed with a fresh
+     * `issued_at`, adopts the post again.
      */
     #[Group('wpml')]
-    public function test_a_replay_inside_the_window_after_release_re_adopts(): void {
+    public function test_a_replay_inside_the_window_after_release_is_spent(): void {
         $body = self::body();
         $header = CadenceAttest::header('/adopt', CadenceAttest::fields('/adopt', $body), self::KEY);
         $this->assertTrue(self::adopt($body, ['post'], self::KEY, $header)['ok']);
         $this->assertTrue(self::release(self::release_body())['ok'], 'the release did not land');
-        $this->assertSame(300, CadenceAdoptRequest::WINDOW);
-        $this->assertTrue(self::adopt($body, ['post'], self::KEY, $header)['ok'],
-            'the residual closed: update this test and the design together');
+        $written = WpStub::$meta_added;
+        $replay = self::adopt($body, ['post'], self::KEY, $header);
+        $this->assertSame(CadenceAttestation::SPENT_CODE, $replay['code'] ?? null);
+        $this->assertSame(409, CadenceRestRoute::respond($replay)['status']);
+        $this->assertSame($written, WpStub::$meta_added, 'the replay adopted the post again');
+        $this->assertTrue(self::adopt(self::body())['ok'], 'the twin: a re-signed adoption is written');
     }
 
     // ------------------------------------------------------------------
@@ -808,12 +811,12 @@ final class AdoptRequestTest extends TestCase {
 
     private static function release_body(array $over = []): array {
         return array_merge(['piece_id' => 'piece-new', 'post_id' => 41,
-                            'site' => 'example.test', 'issued_at' => self::now()], $over);
+                            'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at()], $over);
     }
 
     private static function release_preview_body(array $over = []): array {
         return array_merge(['link' => 'https://example.test/?p=41',
-                            'site' => 'example.test', 'issued_at' => self::now()], $over);
+                            'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at()], $over);
     }
 
     private static function release(array $body, ?string $key = self::KEY, $attestation = self::SIGN): array {
@@ -842,9 +845,9 @@ final class AdoptRequestTest extends TestCase {
         return ($r['ok'] ?? false) === true ? 'ok' : ($r['code'] ?? '?');
     }
 
-    public function test_release_has_ten_codes_in_the_design_order(): void {
+    public function test_release_has_twelve_codes_in_the_design_order(): void {
         $this->assertSame(['bad_release', 'attestation_unverified', 'adopt_wrong_site', 'adopt_expired',
-                           'wpml_unavailable', 'not_adopted', 'post_already_identified',
+                           'request_spent', 'spend_failed', 'wpml_unavailable', 'not_adopted', 'post_already_identified',
                            'group_unknown', 'already_grouped', 'adopt_failed'],
                           CadenceAdoptRequest::RELEASE_REFUSAL_CODES);
     }
@@ -1241,5 +1244,38 @@ final class AdoptRequestTest extends TestCase {
         $none = self::release(self::release_body());
         $this->assertSame('not_adopted', $theirs['code']);
         $this->assertSame($none, $theirs);
+    }
+
+    /**
+     * THE SAME SIGNED RELEASE TWICE. Re-adopted in between, so there is
+     * something a replay could remove: it is `request_spent` and removes
+     * nothing; the twin, re-signed, releases.
+     */
+    #[Group('wpml')]
+    public function test_the_same_signed_release_twice_is_spent_and_removes_nothing(): void {
+        self::adopted();
+        $body = self::release_body();
+        $this->assertTrue(self::release($body)['ok']);
+        self::adopted();
+        $before = WpStub::$meta[41];
+
+        $r = self::release($body);
+        $this->assertSame(CadenceAttestation::SPENT_CODE, $r['code'] ?? null, $r['reason'] ?? '');
+        $this->assertSame(409, CadenceRestRoute::respond($r)['status']);
+        $this->assertSame($before, WpStub::$meta[41], 'the replay removed something');
+        // The site address is read by the site check, before the spend.
+        $this->assertSame(['get_option:home' => 1], self::site_reads(), 'the replay read the site');
+
+        $this->assertTrue(self::release(self::release_body())['ok'], 'the twin: a re-signed release lands');
+    }
+
+    /** A SPEND THE SITE CANNOT RECORD adopts nothing and releases nothing. */
+    public function test_a_spend_the_site_cannot_record_is_refused_and_writes_nothing(): void {
+        $GLOBALS['wpdb']->fails_on = 'INSERT IGNORE';
+        $r = self::adopt(self::body());
+        $this->assertSame('spend_failed', $r['code'] ?? null, $r['reason'] ?? '');
+        $this->assertSame(503, CadenceRestRoute::respond($r)['status']);
+        $this->assertSame([], WpStub::$meta_added);
+        $this->assertSame('spend_failed', self::release(self::release_body())['code'] ?? null);
     }
 }

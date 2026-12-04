@@ -48,7 +48,7 @@ https://github.com/Elegia-io/cadence-wordpress
 
 1. Install through **Plugins → Add New**, or upload the plugin directory to
    `wp-content/plugins/`.
-2. Activate it. The seven endpoints go live under `/wp-json/cadence/v1/`.
+2. Activate it. The ten endpoints go live under `/wp-json/cadence/v1/`.
 3. Go to **Settings → Cadence Connector** and issue a connector key: give it a
    label naming the tenant, tick the capabilities it needs, choose the byline
    its posts carry and the post types it may publish into.
@@ -75,6 +75,19 @@ No. The connector refuses to publish or replace a post while WPML's
 machine-translate each piece by itself. Switch the mode off in WPML to publish.
 
 == Changelog ==
+
+= 0.19.0 =
+* Every endpoint now answers only over HTTPS. A request over plain HTTP is
+  refused (`https_required`, 403) and nothing is read or written. Behind a
+  proxy that ends TLS, see the README before upgrading.
+* `/content` and `/translation-group` now require the signed body to name
+  this site and a time (`site`, `issued_at`), like the other endpoints. Upgrade
+  the sending service and this plugin together: each refuses the other's
+  older requests.
+* A signed request is served once. The same request sent again within its
+  five-minute window is refused (`request_spent`, 409); a retry signs again.
+* The unsigned-publish exemption now lapses 30 days after it is ticked
+  (`exempt_expired`). The settings page shows when.
 
 = 0.18.1 =
 * A slug change (`/content/reslug`) now writes the slug and nothing else. It

@@ -88,9 +88,9 @@ X-Cadence-Key: <the key>
 
 A connector key is a bearer credential: it says a caller is *entitled* to
 publish here, not that *this body* is the one that caller composed. Anything
-that ever reads one (a proxy, a log, a mirror) can replay a publish or edit
-the text inside it. So all three routes also verify an
-Ed25519 signature over the bytes of the request:
+that ever reads one (a proxy, a log, a mirror) can edit the text inside a
+request. So every route also verifies an Ed25519 signature over the bytes of
+the request:
 
 ```
 X-Cadence-Attestation: v1 <16 lowercase hex key id> <86 characters of unpadded base64url>
@@ -98,18 +98,44 @@ X-Cadence-Attestation: v1 <16 lowercase hex key id> <86 characters of unpadded b
 
 The signature is over a SHA-256 of a canonical rendering of the fields the
 route signs: for `/content` that is `piece_id`, `language`, `post_type`,
-`status`, `title` and `content`, in that order; for `/content/replace`,
-`piece_id`, `post_id`, `revision`, `title` and `content`. The route's own path
-is inside it, so a signature captured off a publish cannot verify a rewrite.
+`status`, `title`, `content`, `site` and `issued_at`, in that order; for
+`/content/replace`, `piece_id`, `post_id`, `revision`, `title` and `content`,
+then the confirmation fields. The route's own path is inside it, so a signature
+captured off a publish cannot verify a rewrite.
 
-`/translation-group` signs `trid`, `create_group`, `piece_id` and then every
-member of the group: the source first, then the translations **sorted by
-language code**, each contributing its `post_id`, `language_code`,
-`element_type` and `source_language_code`. The sort is why re-serialising the
+`/translation-group` signs `trid`, `create_group`, `piece_id`, then every
+member of the group, then `site` and `issued_at`: the source first, then the
+translations **sorted by language code**, each contributing its `post_id`,
+`language_code`, `element_type` and `source_language_code`. The sort is why re-serialising the
 body, or a client library that hands `translations` back in a different order,
 does not break a signature. `source_language_code` is signed because it reaches
 WPML's write: changing it changes what the site records as a translation's
 source.
+
+**A signature alone does not stop a replay**: a captured body verifies as well
+the second time. So every route's signed fields end with `site` (this site's
+`home` host, with a non-default port and its path, no scheme: `example.test`
+or `example.test/blog`) and `issued_at` (UTC, `2026-08-31T10:00:00Z`), and the
+site accepts only a request whose signed material names this site, is within
+300 seconds of its clock, and has not been used before. Each other case is
+refused under its own code: a `…_wrong_site` and a `…_expired` per route
+(`publish_`, `link_`, `read_`, `delete_`, `adopt_`, and `confirmation_` on a
+rewrite), and
+`request_spent` (409) for a second use of one signed body. `/content/replace`
+and `/content/reslug` record the spend on the post (`confirmation_spent`);
+every other route records the SHA-256 of what was signed in the options table
+until its window closes. **A retry re-signs with a fresh `issued_at`**: it is a
+new request, and `/content`'s idempotent repeat still answers it with the post
+already there.
+
+**HTTPS only.** Every route refuses a request that did not arrive over HTTPS
+with `https_required` (403), before the key is read, in WordPress's own error
+shape (`code`, `message`, `data.status`), since it is the permission check that
+answers. Behind a proxy or load
+balancer that ends TLS, WordPress sees plain HTTP: set
+`$_SERVER['HTTPS'] = 'on';` in `wp-config.php` when the proxy sends
+`X-Forwarded-Proto: https`, and only if the site cannot be reached except
+through that proxy, since anyone reaching it directly can send the header.
 
 **Paste the public half by hand**, on *Settings → Cadence Connector*, beside the
 key it belongs to. There is no upload route and no API that can write it, and
@@ -126,9 +152,15 @@ different fact from `exempt` and should not be folded into it.
 this key*. That exempts an **absent** header and nothing else: a request that
 carries a header which does not verify is still refused, on an exempt key
 exactly as on any other. Absence is a site that has not been upgraded yet; a bad
-signature is not. Nor does it reach the routes that read, stamp or
-rewrite a live post (`/content/replace`, `/content/read`, `/content/reslug`
-and the adopt routes): those refuse an unsigned request on any key. The screen warns, by name, for every key that carries it.
+signature is not. It reaches `/content` and `/translation-group` only; the routes
+that read, stamp, rewrite or delete a post (`/content/replace`, `/content/read`,
+`/content/reslug`, `/content/delete` and the four adopt routes) refuse an
+unsigned request on any key. An unsigned request still carries `site` and
+`issued_at` and is spent like a signed one. **The exemption expires 30 days
+after it is ticked**; past that an unsigned request is refused with
+`attestation_unverified` and branch `exempt_expired`, and ticking it again
+starts a new 30 days. The screen warns, by name, for every key that carries it,
+and shows when it expires.
 
 Four capabilities exist, and a key carries only the ones it was issued for:
 
@@ -325,7 +357,9 @@ id, which is what later scopes `translation.link` to this key's own pieces.
   "post_type": "post",
   "status":    "draft",
   "title":     "A title",
-  "content":   "<p>Body.</p>"
+  "content":   "<p>Body.</p>",
+  "site":      "example.test",
+  "issued_at": "2026-08-31T10:00:00Z"
 }
 ```
 
@@ -382,7 +416,7 @@ second time.
 | `201` | created | `created: true`, with `post_id` and `revision` |
 | `200` | it already existed | `created: false`, same `post_id`, and the post's current `revision` when the caller may edit that post |
 | `400` | the body is wrong, or names a post type this site does not register | `bad_request` |
-| `403` | the status is not `draft` or `pending` (`status_not_allowed`), the key does not reach this post type (`post_type_out_of_scope`), or already has this piece in a type it may not publish into (`existing_post_type_out_of_scope`) | nothing was created |
+| `403` | the request was signed for another site (`publish_wrong_site`) or too long ago (`publish_expired`), the status is not `draft` or `pending` (`status_not_allowed`), the key does not reach this post type (`post_type_out_of_scope`), or already has this piece in a type it may not publish into (`existing_post_type_out_of_scope`) | nothing was created |
 | `409` | the site disagrees: the declaration, or this piece's own language (`capability_mismatch`, `unsupported_language`) | nothing was created |
 
 A successful answer reports **what the call did**, not merely that a row
@@ -602,7 +636,9 @@ it always linked.
   "source":       {"post_id": 12, "language_code": "en", "element_type": "post_page",
                    "source_language_code": null},
   "translations": [{"post_id": 34, "language_code": "de", "element_type": "post_page",
-                    "source_language_code": "en"}]
+                    "source_language_code": "en"}],
+  "site": "example.test",
+  "issued_at": "2026-08-31T10:00:00Z"
 }
 ```
 
@@ -844,7 +880,7 @@ the reason is prose and changes freely.
 | `delete_trash_disabled` | 503 | the site has `EMPTY_TRASH_DAYS` below 1, so trashing would erase |
 | `delete_not_draft` | 409 | a delete naming a post that is published, scheduled, pending or private; the reason names which |
 | `delete_failed` | 500 | WordPress did not move the draft to the trash |
-| `attestation_unverified` | 403 | nothing on this site can show the body came from the tenant who holds the signing key. Five different repairs share this code and the `reason` names which: `absent` (no header, and this key is not exempt), `malformed` (a header that is not the shape a signed request produces), `unknown_kid` (a rotation half-done), `no_public_key` (nobody pasted one), `mismatch` (the body was changed after it was signed). **Nothing was written**, and the site was not read |
+| `attestation_unverified` | 403 | nothing on this site can show the body came from the tenant who holds the signing key. Each branch is a different repair under this one code and the `reason` names which: `absent` (no header, and this key is not exempt), `malformed` (a header that is not the shape a signed request produces), `unknown_kid` (a rotation half-done), `no_public_key` (nobody pasted one), `mismatch` (the body was changed after it was signed, or the sender and the site are on either side of connector 0.19.0, which signs `site` and `issued_at` on `/content` and `/translation-group`: upgrade the older side), and on the routes that take no exemption `exempt_refused`; `exempt_expired` is an absent header on a key whose exemption has lapsed. **Nothing was written**, and the site was not read |
 | `bad_replacement` | 400 | the replacement body is not the shape it claims |
 | `identifier_mismatch` | 409 | that post is a different piece this key published |
 | `revision_mismatch` | 409 | the post holds text the replacement does not name |
@@ -856,6 +892,13 @@ the reason is prose and changes freely.
 | `confirmation_wrong_site` | 403 | the confirmation was signed for another site; nothing was written |
 | `confirmation_expired` | 403 | the confirmation is more than 300 seconds from this site's clock; nothing was written |
 | `confirmation_spent` | 409 | this exact confirmed rewrite has already been applied; nothing was written |
+| `request_spent` | 409 | this exact signed request was already used (every route but replace and reslug); re-sign with a fresh `issued_at`. Nothing was read or written |
+| `spend_failed` | 503 | the site could not record the request as used, so did not serve it; nothing was read or written |
+| `publish_wrong_site` | 403 | a `/content` request signed for another site; nothing was written |
+| `publish_expired` | 403 | a `/content` request whose `issued_at` is more than 300 seconds from the site's clock; nothing was written |
+| `link_wrong_site` | 403 | a `/translation-group` plan signed for another site; nothing was linked |
+| `link_expired` | 403 | a `/translation-group` plan whose `issued_at` is more than 300 seconds from the site's clock; nothing was linked |
+| `https_required` | 403 | the request did not arrive over HTTPS (see *Signing what you send* for a TLS-terminating proxy); nothing was read or written |
 | `retranslate_live` | 403 | the confirmation is a `retranslate` the client never saw, and the post is not a draft or pending; nothing was written |
 | `wpml_translate_everything_on` | 409 | WPML on this site is set to *Translate Everything Automatically*, so it would machine-translate the piece by itself. Switch the mode off in WPML; nothing was written (`/content` and `/content/replace`) |
 | `wpml_translate_everything_unknown` | 409 | WPML is active and would not say whether *Translate Everything Automatically* is on: the setting cannot be read, or WPML answered something that is not yes or no. Nothing was written (`/content` and `/content/replace`) |

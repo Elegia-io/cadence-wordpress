@@ -68,6 +68,27 @@ final class CadenceRestRoute {
     }
 
     /**
+     * HTTPS OR NOTHING: `$permit`, run only over HTTPS. Over plain HTTP the
+     * answer is `https_required` (403) before the key is read: a key and a
+     * body sent in clear text are a key and a body anyone on the path holds.
+     * In the permission callback, not in a filter on the route's text, because
+     * WordPress matches routes case-insensitively and the callback is what
+     * every match runs. `is_ssl()` is what WordPress itself trusts; behind a
+     * proxy that ends TLS, wp-config.php must set `$_SERVER['HTTPS'] = 'on'`
+     * from `X-Forwarded-Proto` (see the README).
+     */
+    public static function over_https(Closure $permit): Closure {
+        return static function ($request) use ($permit) {
+            if (!is_ssl()) {
+                return new WP_Error('https_required',
+                    'this site answers Cadence only over HTTPS; nothing was read or written',
+                    ['status' => self::STATUS['https_required']]);
+            }
+            return $permit($request);
+        };
+    }
+
+    /**
      * WHICH HTTP ANSWER A RESULT FROM `CadenceLinkRequest::run` IS.
      *
      * Not a lookup with a friendly default: an unrecognised refusal is a 500,
@@ -292,6 +313,13 @@ final class CadenceRestRoute {
         'confirmation_wrong_site'    => 403,
         'confirmation_expired'       => 403,
         'confirmation_spent'         => 409,
+        'request_spent'              => 409,
+        'spend_failed'               => 503,
+        'publish_wrong_site'         => 403,
+        'publish_expired'            => 403,
+        'link_wrong_site'            => 403,
+        'link_expired'               => 403,
+        'https_required'             => 403,
         'retranslate_live'           => 403,
         'post_type_out_of_scope'     => 403,
         'existing_post_type_out_of_scope' => 403,

@@ -39,6 +39,8 @@ final class CadenceDeleteRequest {
         'existing_post_type_out_of_scope',
         'delete_wrong_site',
         'delete_expired',
+        CadenceAttestation::SPENT_CODE,
+        'spend_failed',
         'delete_not_created',
         'delete_trash_disabled',
         'group_unknown',
@@ -89,10 +91,15 @@ final class CadenceDeleteRequest {
             return self::refuse('delete_wrong_site', 'the request was signed for another site; nothing was deleted');
         }
         $at = CadenceAdoptRequest::issued_at($fields['issued_at']);
-        if ($at === null || abs(time() - $at) > CadenceAdoptRequest::WINDOW) {
+        $now = time();
+        if ($at === null || abs($now - $at) > CadenceAdoptRequest::WINDOW) {
             return self::refuse('delete_expired', sprintf(
                 'issued_at is not a UTC ISO-8601 time within %d seconds of this site\'s clock; nothing was deleted',
                 CadenceAdoptRequest::WINDOW));
+        }
+        $spent = CadenceAttestation::spend('/content/delete', $fields, $now);
+        if ($spent !== null) {
+            return $spent;
         }
         $post_id = $fields['post_id'];
         // Not here, not a connector piece, or another key's: one code, one sentence.

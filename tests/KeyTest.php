@@ -297,15 +297,15 @@ final class KeyTest extends TestCase {
     #[Group('wpml')]
     public function test_a_post_the_content_route_just_created_is_in_scope(): void {
         WpStub::reset();
-        $r = CadenceContentRequest::run([
+        $body = [
             'piece_id' => 'piece-1', 'language' => 'en', 'post_type' => 'post',
             'status' => 'draft', 'title' => 'T', 'content' => 'C',
+            'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
             'declared' => ['multilingual' => true, 'languages' => ['en']],
-        ], static fn (string $c): bool => false, null, null, CadenceAttest::KEY_ID,
-            CadenceAttest::header('/content', CadenceAttest::fields('/content', [
-                'piece_id' => 'piece-1', 'language' => 'en', 'post_type' => 'post',
-                'status' => 'draft', 'title' => 'T', 'content' => 'C',
-            ]), CadenceAttest::KEY_ID));
+        ];
+        $r = CadenceContentRequest::run($body, static fn (string $c): bool => false, null, null,
+            CadenceAttest::KEY_ID,
+            CadenceAttest::header('/content', CadenceAttest::fields('/content', $body), CadenceAttest::KEY_ID));
 
         $this->assertTrue($r['ok'], $r['reason'] ?? '');
         $this->assertTrue(CadenceKey::scope_admits($r['post_id']),
@@ -489,16 +489,15 @@ final class KeyTest extends TestCase {
         // AND THE READING IS WHAT THE PUBLISH DOES WITH IT. The scope is worth
         // whatever the route makes of it, so the refusal is asserted here too
         // rather than left as an inference from the return value.
-        $r = CadenceContentRequest::run([
+        $body = [
             'piece_id' => 'piece-1', 'language' => 'en', 'post_type' => 'post',
             'status' => 'draft', 'title' => 'T', 'content' => 'C',
+            'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
             'declared' => ['multilingual' => true, 'languages' => ['en']],
-        ], static fn (string $c): bool => false,
+        ];
+        $r = CadenceContentRequest::run($body, static fn (string $c): bool => false,
             CadenceKey::publish_types_for($key['secret']), null, $key['id'],
-            CadenceAttest::header('/content', CadenceAttest::fields('/content', [
-                'piece_id' => 'piece-1', 'language' => 'en', 'post_type' => 'post',
-                'status' => 'draft', 'title' => 'T', 'content' => 'C',
-            ]), $key['id']));
+            CadenceAttest::header('/content', CadenceAttest::fields('/content', $body), $key['id']));
 
         $this->assertFalse($r['ok'], 'a key scoped to nothing published anyway');
         $this->assertSame('post_type_out_of_scope', $r['code']);

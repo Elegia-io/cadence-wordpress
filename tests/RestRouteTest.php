@@ -29,6 +29,7 @@ final class RestRouteTest extends TestCase {
             'create_group' => true,
             'source' => $post($ids[0], 0),
             'translations' => array_map($post, array_slice($ids, 1), range(1, max(1, count($ids) - 1))),
+            'site' => 'example.test', 'issued_at' => CadenceAttest::issued_at(),
         ];
     }
 
@@ -128,7 +129,9 @@ final class RestRouteTest extends TestCase {
             CadenceAdoptRequest::RELEASE_REFUSAL_CODES,
             CadenceReadRequest::REFUSAL_CODES,
             CadenceReslugRequest::REFUSAL_CODES,
-            CadenceDeleteRequest::REFUSAL_CODES
+            CadenceDeleteRequest::REFUSAL_CODES,
+            // The one refusal the permission callback answers, before any writer runs.
+            ['https_required']
         );
         $this->assertNotEmpty($published);
         foreach ($published as $code) {

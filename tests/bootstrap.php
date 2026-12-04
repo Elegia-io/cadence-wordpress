@@ -125,6 +125,18 @@ final class WpStub {
     public static bool $update_returns_zero = false;
 
     /**
+     * A TEXT-ALTERING SAVE FILTER, as core's kses on `title_save_pre`,
+     * `content_save_pre` and `excerpt_save_pre` is for a REST request (user 0
+     * has no `unfiltered_html`). When set, `wp_update_post` passes every text
+     * field of the MERGED row through it, sent or not, as `sanitize_post` does.
+     * `$wpdb->update` never runs it.
+     */
+    public static $save_pre = null;
+
+    /** @var list<array{int, string, string}> each `wp_check_for_changed_slugs`: id, before, after */
+    public static array $changed_slugs = [];
+
+    /**
      * When true, `get_post` answers null for every id. Not "the post is gone":
      * the post is there and this process could not read it. It exists so that
      * the branch where a revision cannot be computed is reachable, because the
@@ -377,6 +389,9 @@ final class WpStub {
         self::$insert_returns_zero = false;
         self::$update_fails = null;
         self::$update_returns_zero = false;
+        self::$save_pre = null;
+        self::$changed_slugs = [];
+        WpHooks::$filters['wp_insert_post_data'] = [];
         self::$post_read_fails = false;
         self::$row_override = [];
         self::$rows_gone = [];
@@ -579,6 +594,34 @@ final class WpdbStub {
         return $value;
     }
 
+    /** @var list<array{string, array, array}> every `update`: table, data, where */
+    public array $updates = [];
+
+    /** When true, `update` fails as a real one does: false. */
+    public bool $update_fails = false;
+
+    /**
+     * `$wpdb->update`: the columns given, written as given. No save filter,
+     * no unslashing, no merge -- which is why a route that must write one
+     * column calls it.
+     */
+    public function update(string $table, array $data, array $where, $format = null, $where_format = null) {
+        $this->log[] = 'UPDATE ' . $table . ' SET ' . implode(', ', array_keys($data));
+        if ($this->update_fails) {
+            $this->last_error = 'Deadlock found when trying to get lock';
+            return false;
+        }
+        $this->updates[] = [$table, $data, $where];
+        $id = (int) ($where['ID'] ?? 0);
+        if ($table !== $this->posts || !isset(WpStub::$posts[$id])) {
+            return 0;
+        }
+        foreach ($data as $column => $value) {
+            WpStub::$posts[$id][$column] = $value;
+        }
+        return 1;
+    }
+
     /** The row, or null -- for a row that is not there and for a failed read alike. */
     public function get_row(string $sql): ?object {
         $this->log[] = $sql;
@@ -601,6 +644,10 @@ final class WpdbStub {
             'post_content' => $over['post_content'] ?? ($post['post_content'] ?? ''),
             'post_name'    => $over['post_name']    ?? ($post['post_name']    ?? ''),
             'post_status'  => $over['post_status']  ?? ($post['post_status']  ?? 'draft'),
+            'post_excerpt' => $over['post_excerpt'] ?? ($post['post_excerpt'] ?? ''),
+            'post_password' => $over['post_password'] ?? ($post['post_password'] ?? ''),
+            'post_type'    => $post['post_type'] ?? 'post',
+            'post_parent'  => '0',
         ];
     }
 
@@ -1110,29 +1157,37 @@ function wp_update_post(array $postarr, bool $wp_error = false) {
     // A SLUG ANOTHER POST HOLDS IS SUFFIXED, as core's `wp_unique_post_slug`
     // does: the caller asked for one slug and the row stores another.
     if (isset($postarr['post_name'])) {
-        $base = $postarr['post_name'];
-        $taken = static fn (string $slug): bool => array_filter(WpStub::$posts,
-            static fn (array $p, int $other): bool => $other !== $id && ($p['post_name'] ?? '') === $slug,
-            ARRAY_FILTER_USE_BOTH) !== [];
-        for ($n = 2, $slug = $base; $taken($slug); $n++) {
-            $slug = $base . '-' . $n;
-        }
-        $postarr['post_name'] = $slug;
+        $postarr['post_name'] = wp_unique_post_slug($postarr['post_name'], $id, '', '', 0);
     }
+    if (!isset(WpStub::$posts[$id])) {
+        return $id;
+    }
+    $data = [];
     foreach (['post_title', 'post_content', 'post_status', 'post_password', 'post_name',
               'post_excerpt'] as $field) {
-        if (!isset(WpStub::$posts[$id])) {
-            break;
-        }
         if (array_key_exists($field, $postarr)) {
             // UNSLASHED, as core's `wp_insert_post` does to every field it is
             // handed (see `add_post_meta` below): a caller that did not
             // `wp_slash` first loses every backslash.
-            WpStub::$posts[$id][$field] = is_string($postarr[$field])
-                ? stripslashes($postarr[$field]) : $postarr[$field];
+            $data[$field] = is_string($postarr[$field]) ? stripslashes($postarr[$field]) : $postarr[$field];
         } elseif ($cached !== null) {
-            WpStub::$posts[$id][$field] = $cached->$field;
+            $data[$field] = $cached->$field;
         }
+    }
+    // THE SAVE FILTERS RUN OVER THE WHOLE MERGED ROW, sent fields and
+    // merged-in ones alike, as `sanitize_post($postarr, 'db')` does.
+    if (WpStub::$save_pre !== null) {
+        foreach (['post_title', 'post_content', 'post_excerpt'] as $field) {
+            if (isset($data[$field])) {
+                $data[$field] = (WpStub::$save_pre)($data[$field]);
+            }
+        }
+    }
+    foreach (WpHooks::$filters['wp_insert_post_data'] ?? [] as $cb) {
+        $data = $cb($data, $postarr, $postarr, true);
+    }
+    foreach ($data as $field => $value) {
+        WpStub::$posts[$id][$field] = $value;
     }
     return $id;
 }
@@ -1502,6 +1557,34 @@ function add_action(string $hook, callable $cb, int $priority = 10, int $args = 
 function add_filter(string $hook, callable $cb, int $priority = 10, int $args = 1): bool {
     WpHooks::$filters[$hook][] = $cb;
     return true;
+}
+
+function remove_filter(string $hook, callable $cb, int $priority = 10): bool {
+    $before = count(WpHooks::$filters[$hook] ?? []);
+    WpHooks::$filters[$hook] = array_values(array_filter(WpHooks::$filters[$hook] ?? [],
+        static fn ($other): bool => $other !== $cb));
+    return count(WpHooks::$filters[$hook]) < $before;
+}
+
+/** Core's `sanitize_title` in the respect a slug needs: lowercase, one hyphen per run of anything else. */
+function sanitize_title(string $title): string {
+    return trim((string) preg_replace('/[^a-z0-9_]+/', '-', strtolower($title)), '-');
+}
+
+/** Core's `wp_unique_post_slug`: a slug another post holds is suffixed `-2`, `-3`... */
+function wp_unique_post_slug(string $slug, int $post_id, string $status, string $type, int $parent): string {
+    $taken = static fn (string $s): bool => array_filter(WpStub::$posts,
+        static fn (array $p, int $other): bool => $other !== $post_id && ($p['post_name'] ?? '') === $s,
+        ARRAY_FILTER_USE_BOTH) !== [];
+    for ($n = 2, $out = $slug; $taken($out); $n++) {
+        $out = $slug . '-' . $n;
+    }
+    return $out;
+}
+
+/** Core's `wp_check_for_changed_slugs`, recorded: it is what keeps the old address redirecting. */
+function wp_check_for_changed_slugs(int $post_id, WP_Post $post, WP_Post $post_before): void {
+    WpStub::$changed_slugs[] = [$post_id, $post_before->post_name, $post->post_name];
 }
 
 function register_rest_route(string $namespace, string $route, array $args = [], bool $override = false): bool {

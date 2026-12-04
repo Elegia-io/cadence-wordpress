@@ -43,18 +43,75 @@ final class ReslugRequestTest extends TestCase {
         $this->assertTrue($r['ok'], $r['reason'] ?? '');
         $this->assertSame(['post_id' => self::ID, 'slug' => 'new-slug'], $r['report']);
         $this->assertSame('new-slug', WpStub::$posts[self::ID]['post_name']);
-        $this->assertSame([['ID' => self::ID, 'post_name' => 'new-slug']], WpStub::$updated);
+        $this->assertSame([], WpStub::$updated, 'the post went through wp_update_post');
+        $this->assertSame([['wp_posts', ['post_name' => 'new-slug'], ['ID' => self::ID]]],
+                          $GLOBALS['wpdb']->updates);
         $body = CadenceRestRoute::respond($r)['body'];
         foreach (CadenceReslugRequest::REPLY_FIELDS as $name) {
             $this->assertArrayHasKey($name, $body, $name . ' is missing from the reply');
         }
     }
 
-    /** A slug is handed to core slashed like every other field (core unslashes it). */
-    public function test_a_backslash_in_the_slug_reaches_wordpress_slashed(): void {
-        $r = $this->reslug($this->body(['slug' => 'new\\slug']));
+    /**
+     * ONLY `post_name` IS WRITTEN (issue 45). A reslug through `wp_update_post`
+     * re-saved the whole row through core's save filters -- kses, for a REST
+     * request -- so an `<iframe>` or a `<form>` the client never confirmed
+     * losing was stripped by a slug change. The confirmation names a slug and
+     * nothing else.
+     */
+    public function test_title_content_and_excerpt_are_byte_identical_after_a_reslug(): void {
+        $text = ['post_title' => 'Book <b>us</b>',
+                 'post_content' => '<!-- wp:html --><iframe src="https://maps.example/e"></iframe><!-- /wp:html -->',
+                 'post_excerpt' => 'Book <form action="/b"></form> here'];
+        WpStub::$posts[self::ID] = $text + WpStub::$posts[self::ID];
+        WpStub::$save_pre = static fn (string $s): string => strip_tags($s);
+        $r = $this->reslug($this->body());
         $this->assertTrue($r['ok'], $r['reason'] ?? '');
-        $this->assertSame('new\\slug', WpStub::$posts[self::ID]['post_name']);
+        foreach ($text as $field => $value) {
+            $this->assertSame($value, WpStub::$posts[self::ID][$field], $field . ' was rewritten');
+        }
+        $this->assertSame('new-slug', WpStub::$posts[self::ID]['post_name']);
+    }
+
+    /** The slug is stored as core would store it: sanitized, never unslashed into another one. */
+    public function test_the_slug_is_sanitized_as_core_does(): void {
+        $r = $this->reslug($this->body(['slug' => 'New Slug']));
+        $this->assertTrue($r['ok'], $r['reason'] ?? '');
+        $this->assertSame('new-slug', $r['report']['slug']);
+    }
+
+    /** A slug that sanitizes to nothing is refused, not replaced by one core derives from the title. */
+    public function test_a_slug_that_sanitizes_to_nothing_is_refused(): void {
+        $r = $this->reslug($this->body(['slug' => '!!!']));
+        $this->assertSame('bad_reslug', $r['code'] ?? null);
+        $this->assertSame([], $GLOBALS['wpdb']->updates);
+    }
+
+    /** THE OLD ADDRESS KEEPS REDIRECTING: core's old-slug record is asked for, with both slugs. */
+    public function test_the_old_slug_is_handed_to_core_for_its_redirect(): void {
+        $this->assertTrue($this->reslug($this->body())['ok']);
+        $this->assertSame([[self::ID, 'old-slug', 'new-slug']], WpStub::$changed_slugs);
+    }
+
+    /** A slug write that fails rolls back and spends nothing. */
+    public function test_a_failed_slug_write_is_refused_and_spends_nothing(): void {
+        $GLOBALS['wpdb']->update_fails = true;
+        $r = $this->reslug($this->body());
+        $this->assertSame('update_failed', $r['code'] ?? null, $r['reason'] ?? '');
+        $log = $GLOBALS['wpdb']->log;
+        $this->assertSame('ROLLBACK', end($log));
+        $this->assertArrayNotHasKey(CadenceReplaceRequest::SPENT_META, WpStub::$meta[self::ID]);
+        $this->assertSame('old-slug', WpStub::$posts[self::ID]['post_name']);
+    }
+
+    /** The write is inside the row lock: locked read, then the one UPDATE, then COMMIT. */
+    public function test_the_slug_is_written_under_the_row_lock(): void {
+        $this->assertTrue($this->reslug($this->body())['ok']);
+        $order = $GLOBALS['wpdb']->statements('FOR UPDATE', 'UPDATE wp_posts', 'COMMIT');
+        $this->assertCount(3, $order);
+        $this->assertStringContainsString('FOR UPDATE', $order[0]);
+        $this->assertSame('UPDATE wp_posts SET post_name', $order[1]);
+        $this->assertSame('COMMIT', $order[2]);
     }
 
     public function test_a_taken_slug_answers_the_suffixed_one(): void {
@@ -139,7 +196,7 @@ final class ReslugRequestTest extends TestCase {
         WpStub::$posts[self::ID]['post_name'] = 'edited-by-hand';
         $r = $this->reslug($this->body());
         $this->assertSame('slug_mismatch', $r['code']);
-        $this->assertSame([], WpStub::$updated);
+        $this->assertSame([], $GLOBALS['wpdb']->updates);
         $this->assertSame('edited-by-hand', WpStub::$posts[self::ID]['post_name']);
     }
 
@@ -150,7 +207,7 @@ final class ReslugRequestTest extends TestCase {
         WpStub::$posts[self::ID]['post_name'] = 'old-slug';
         $r = $this->reslug($body);
         $this->assertSame('confirmation_spent', $r['code']);
-        $this->assertCount(1, WpStub::$updated);
+        $this->assertCount(1, $GLOBALS['wpdb']->updates);
     }
 
     public function test_the_spent_digest_lives_in_the_replace_routes_meta(): void {

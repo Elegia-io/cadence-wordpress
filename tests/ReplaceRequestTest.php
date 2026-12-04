@@ -1644,6 +1644,36 @@ final class ReplaceRequestTest extends TestCase {
         $this->assertArrayNotHasKey(CadenceReadRequest::SEO_META['seo_description'], WpStub::$meta[$p['post_id']]);
     }
 
+    /**
+     * AN UNSENT EXCERPT IS NOT RE-SAVED (issue 45). Core's save filters (kses,
+     * for a REST request) run over every field of the merged row, so an
+     * excerpt the rewrite never sent came back rewritten. The sent title and
+     * content still pass through them: that is core's check on new text.
+     */
+    #[Group('wpml')]
+    public function test_an_unsent_excerpt_is_byte_identical_under_a_save_filter(): void {
+        $p = $this->publish();
+        $excerpt = 'Book <iframe src="https://maps.example/x"></iframe> here';
+        WpStub::$posts[$p['post_id']]['post_excerpt'] = $excerpt;
+        WpStub::$save_pre = static fn (string $s): string => (string) preg_replace('#<iframe.*?</iframe>#', '', $s);
+        $r = $this->replace($this->body($p, ['content' => '<p>New <iframe src="x"></iframe></p>']));
+        $this->assertTrue($r['ok'], $r['reason'] ?? '');
+        $this->assertSame($excerpt, WpStub::$posts[$p['post_id']]['post_excerpt']);
+        $this->assertSame('<p>New </p>', WpStub::$posts[$p['post_id']]['post_content']);
+        $this->assertSame([], WpHooks::$filters['wp_insert_post_data'], 'the restoring filter outlived its call');
+    }
+
+    /** Twin: a sent excerpt is written, through the same save filter as the title and content. */
+    #[Group('wpml')]
+    public function test_a_sent_excerpt_is_written_through_the_save_filter(): void {
+        $p = $this->publish();
+        WpStub::$posts[$p['post_id']]['post_excerpt'] = 'Old';
+        WpStub::$save_pre = static fn (string $s): string => (string) preg_replace('#<iframe.*?</iframe>#', '', $s);
+        $r = $this->replace($this->body($p, ['excerpt' => 'New <iframe></iframe>excerpt']));
+        $this->assertTrue($r['ok'], $r['reason'] ?? '');
+        $this->assertSame('New excerpt', WpStub::$posts[$p['post_id']]['post_excerpt']);
+    }
+
     /** An excerpt the signature does not cover is refused; the twin is the signed one above. */
     #[Group('wpml')]
     public function test_unsigned_excerpt_refused(): void {

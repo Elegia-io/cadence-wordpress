@@ -15,6 +15,14 @@
  * THE ANSWER IS THE SLUG WORDPRESS STORED, read back: core suffixes a slug
  * another post holds (`-2`), and the caller must learn the one it got.
  *
+ * AND THE SLUG IS ALL IT WRITES. The confirmation names a slug, not a text, so
+ * `post_name` is written alone with `$wpdb->update`, never `wp_update_post`:
+ * that re-saves the whole row through core's save filters, and for a REST
+ * request (no `unfiltered_html`) kses strips an `<iframe>` or a `<form>` the
+ * client never confirmed losing (issue 45). Core's own slug rules still apply:
+ * `sanitize_title`, `wp_unique_post_slug`, and `wp_check_for_changed_slugs` for
+ * the old address's redirect. `save_post` does not fire: no text changed.
+ *
  * DIRECTION OF ERROR, as `/content/replace`: every refusal writes nothing, and
  * every precondition is checked before the single write.
  */
@@ -113,7 +121,8 @@ final class CadenceReslugRequest {
         }
         try {
             $row = $wpdb->get_row($wpdb->prepare(
-                "SELECT post_name FROM {$wpdb->posts} WHERE ID = %d FOR UPDATE", $post_id));
+                "SELECT post_name, post_status, post_type, post_parent FROM {$wpdb->posts} WHERE ID = %d FOR UPDATE",
+                $post_id));
             if ($row === null) {
                 return self::release($wpdb, CadenceReplaceRequest::out_of_scope());
             }
@@ -132,11 +141,18 @@ final class CadenceReslugRequest {
                     'post %d no longer has the slug `%s`; refusing to change an address the caller has '
                     . 'not seen, and nothing was written', $post_id, $fields['old_slug'])));
             }
-            // Slashed: core unslashes what it is handed.
-            $id = wp_update_post(wp_slash(['ID' => $post_id, 'post_name' => $fields['slug']]), true);
-            if (is_wp_error($id) || !is_int($id) || $id !== $post_id) {
-                return self::release($wpdb, self::refuse('update_failed', 'WordPress refused the update'
-                    . (is_wp_error($id) ? ': ' . $id->get_error_message() : '')));
+            $before = get_post($post_id);
+            $slug = wp_unique_post_slug(sanitize_title($fields['slug']), $post_id, (string) $row->post_status,
+                                        (string) $row->post_type, (int) $row->post_parent);
+            if (!$before instanceof WP_Post
+                    || $wpdb->update($wpdb->posts, ['post_name' => $slug], ['ID' => $post_id], ['%s'], ['%d']) === false) {
+                return self::release($wpdb, self::refuse('update_failed', 'WordPress refused the update'));
+            }
+            $id = $post_id;
+            clean_post_cache($id);
+            $after = get_post($id);
+            if ($after instanceof WP_Post) {
+                wp_check_for_changed_slugs($id, $after, $before);
             }
             // Kind row first, for the reason `CadenceReplaceRequest::write` gives.
             if (!CadenceReplaceRequest::record_kind($id, $spent, 'slug')
@@ -179,6 +195,9 @@ final class CadenceReslugRequest {
         }
         if (CadenceAdoptRequest::issued_at($body['issued_at']) === null) {
             return 'issued_at must be a UTC ISO-8601 time';
+        }
+        if (sanitize_title($body['slug']) === '') {
+            return 'slug must keep at least one character once WordPress sanitizes it';
         }
         return ['piece_id' => $body['piece_id'], 'post_id' => $body['post_id'],
                 'old_slug' => $body['old_slug'], 'slug' => $body['slug'],

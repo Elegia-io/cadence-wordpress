@@ -4,7 +4,7 @@ Tags: rest-api, wpml, multilingual, publishing, translation
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.18.0
+Stable tag: 0.19.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -88,8 +88,6 @@ machine-translate each piece by itself. Switch the mode off in WPML to publish.
   five-minute window is refused (`request_spent`, 409); a retry signs again.
 * The unsigned-publish exemption now lapses 30 days after it is ticked
   (`exempt_expired`). The settings page shows when.
-
-= 0.18.1 =
 * A slug change (`/content/reslug`) now writes the slug and nothing else. It
   used to save the whole post again, and WordPress's HTML filter then removed
   markup it does not allow from the title, content and excerpt: an embedded
@@ -235,3 +233,8 @@ machine-translate each piece by itself. Switch the mode off in WPML to publish.
   plan's own bytes, as the publishing and replacing routes already did.
 * Connector keys carry the post types they may reach; a key that no longer
   publishes a type no longer links it either.
+
+== Upgrade Notice ==
+
+= 0.19.0 =
+The site must answer over HTTPS, and the Cadence sending service must be on its matching release: each refuses the other's older requests. Upgrade both together.

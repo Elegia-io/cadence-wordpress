@@ -1563,4 +1563,44 @@ final class AttestationTest extends TestCase {
         WpStub::$options['home'] = $home;
         $this->assertSame($site, CadenceAttestation::site());
     }
+
+    /** One delete's signed fields, issued at `$at`. */
+    private static function spent_fields(int $at): array {
+        return ['piece_id' => 'piece-1', 'post_id' => 41, 'site' => 'example.test',
+                'issued_at' => gmdate('Y-m-d\\TH:i:s\\Z', $at)];
+    }
+
+    /**
+     * A REPLAY AT THE WINDOW'S EDGE IS STILL SPENT. The first use is measured
+     * at issued_at + 300, the last instant the window admits; the replay one
+     * second later must not prune that row and be served again.
+     */
+    public function test_a_replay_at_the_window_edge_is_still_spent(): void {
+        WpStub::reset();
+        $at = time() - 301;
+        $fields = self::spent_fields($at);
+
+        $this->assertNull(CadenceAttestation::spend('/content/delete', $fields, $at + 300));
+        $again = CadenceAttestation::spend('/content/delete', $fields, $at + 301);
+
+        $this->assertSame('request_spent', $again['code'] ?? null);
+    }
+
+    /**
+     * THE PRUNE drops a row a full window past its expiry, keeps one inside
+     * that margin, and touches no other option.
+     */
+    public function test_the_prune_drops_only_spent_rows_a_window_past_expiry(): void {
+        WpStub::reset();
+        $now = 1_800_000_000;
+        WpStub::$options['cadence_spent_old'] = (string) ($now - CadenceAdoptRequest::WINDOW - 1);
+        WpStub::$options['cadence_spent_edge'] = (string) ($now - CadenceAdoptRequest::WINDOW);
+        WpStub::$options['cadence_other'] = '1';
+
+        $this->assertNull(CadenceAttestation::spend('/content/delete', self::spent_fields($now), $now));
+
+        $this->assertArrayNotHasKey('cadence_spent_old', WpStub::$options);
+        $this->assertArrayHasKey('cadence_spent_edge', WpStub::$options);
+        $this->assertArrayHasKey('cadence_other', WpStub::$options);
+    }
 }

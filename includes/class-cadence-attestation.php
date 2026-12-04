@@ -665,7 +665,9 @@ final class CadenceAttestation {
             return self::refuse('mismatch',
                 'the signature is well formed and names a public key this site holds, and it does '
                 . 'not verify over the bytes of this request: the body was changed after it was '
-                . 'signed, or it was signed by a different private key. Nothing was written');
+                . 'signed, or it was signed by a different private key, or the sender and this site are '
+                . 'on either side of connector 0.19.0, which signs site and issued_at on /content and '
+                . '/translation-group: upgrade the older side. Nothing was written');
         }
 
         // WITH THE KID THAT VERIFIED IT, and never the first one on the record.
@@ -687,21 +689,24 @@ final class CadenceAttestation {
      * Keyed on the digest of the material, which carries `site` and
      * `issued_at`, so a re-signed retry is a new request and a replay of the
      * captured one is not. The row lives until `issued_at` plus the window,
-     * after which the window check refuses the body anyway; expired rows are
-     * pruned here, so the ledger holds one window's worth of requests.
+     * after which the window check refuses the body anyway. `$now` is the
+     * instant that window check measured: read once, so the check and the
+     * prune cannot disagree about a body at its edge. A row is pruned only a
+     * full window after it lapsed, so the ledger holds two windows' worth of
+     * requests and never one the window still admits.
      * `INSERT IGNORE` is the claim: two concurrent replays cannot both win.
      * Called after the signature, site and window checks, before any read or
      * write, on every route but replace and reslug.
      *
      * @return array{ok: false, code: string, reason: string}|null
      */
-    public static function spend(string $route, array $fields): ?array {
+    public static function spend(string $route, array $fields, int $now): ?array {
         global $wpdb;
         $at = (int) CadenceAdoptRequest::issued_at((string) $fields['issued_at']);
         $name = self::SPENT_PREFIX . bin2hex(self::digest(self::material($route, $fields)));
         $wpdb->query($wpdb->prepare(
             "DELETE FROM `{$wpdb->options}` WHERE `option_name` LIKE %s AND CAST(`option_value` AS UNSIGNED) < %d",
-            addcslashes(self::SPENT_PREFIX, '_%\\') . '%', time()));
+            addcslashes(self::SPENT_PREFIX, '_%\\') . '%', $now - CadenceAdoptRequest::WINDOW));
         $claimed = $wpdb->query($wpdb->prepare(
             "INSERT IGNORE INTO `{$wpdb->options}` (`option_name`, `option_value`, `autoload`) VALUES (%s, %s, 'no')",
             $name, (string) ($at + CadenceAdoptRequest::WINDOW)));

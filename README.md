@@ -129,7 +129,9 @@ new request, and `/content`'s idempotent repeat still answers it with the post
 already there.
 
 **HTTPS only.** Every route refuses a request that did not arrive over HTTPS
-with `https_required` (403), before the key is read. Behind a proxy or load
+with `https_required` (403), before the key is read, in WordPress's own error
+shape (`code`, `message`, `data.status`), since it is the permission check that
+answers. Behind a proxy or load
 balancer that ends TLS, WordPress sees plain HTTP: set
 `$_SERVER['HTTPS'] = 'on';` in `wp-config.php` when the proxy sends
 `X-Forwarded-Proto: https`, and only if the site cannot be reached except
@@ -878,7 +880,7 @@ the reason is prose and changes freely.
 | `delete_trash_disabled` | 503 | the site has `EMPTY_TRASH_DAYS` below 1, so trashing would erase |
 | `delete_not_draft` | 409 | a delete naming a post that is published, scheduled, pending or private; the reason names which |
 | `delete_failed` | 500 | WordPress did not move the draft to the trash |
-| `attestation_unverified` | 403 | nothing on this site can show the body came from the tenant who holds the signing key. Each branch is a different repair under this one code and the `reason` names which: `absent` (no header, and this key is not exempt), `malformed` (a header that is not the shape a signed request produces), `unknown_kid` (a rotation half-done), `no_public_key` (nobody pasted one), `mismatch` (the body was changed after it was signed), and on the routes that take no exemption `exempt_refused`; `exempt_expired` is an absent header on a key whose exemption has lapsed. **Nothing was written**, and the site was not read |
+| `attestation_unverified` | 403 | nothing on this site can show the body came from the tenant who holds the signing key. Each branch is a different repair under this one code and the `reason` names which: `absent` (no header, and this key is not exempt), `malformed` (a header that is not the shape a signed request produces), `unknown_kid` (a rotation half-done), `no_public_key` (nobody pasted one), `mismatch` (the body was changed after it was signed, or the sender and the site are on either side of connector 0.19.0, which signs `site` and `issued_at` on `/content` and `/translation-group`: upgrade the older side), and on the routes that take no exemption `exempt_refused`; `exempt_expired` is an absent header on a key whose exemption has lapsed. **Nothing was written**, and the site was not read |
 | `bad_replacement` | 400 | the replacement body is not the shape it claims |
 | `identifier_mismatch` | 409 | that post is a different piece this key published |
 | `revision_mismatch` | 409 | the post holds text the replacement does not name |

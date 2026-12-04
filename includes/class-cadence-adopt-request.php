@@ -526,13 +526,14 @@ final class CadenceAdoptRequest {
                 'the request was signed for another site; nothing was read or written');
         }
         $at = self::issued_at($fields['issued_at']);
-        if ($at === null || abs(time() - $at) > self::WINDOW) {
+        $now = time();
+        if ($at === null || abs($now - $at) > self::WINDOW) {
             return self::refuse('adopt_expired', sprintf(
                 'issued_at is more than %d seconds from this site\'s clock; nothing was read or written',
                 self::WINDOW));
         }
         // ONCE: a captured body does not re-adopt after a release, nor re-read.
-        $spent = CadenceAttestation::spend($route, $fields);
+        $spent = CadenceAttestation::spend($route, $fields, $now);
         if ($spent !== null) {
             return $spent;
         }

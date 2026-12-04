@@ -1212,4 +1212,30 @@ final class PluginTest extends TestCase {
         $this->assertSame(200, $written->get_status(), (string) ($written->get_data()['reason'] ?? ''));
         $this->assertSame('Rewritten', WpStub::$posts[41]['post_title']);
     }
+
+    /**
+     * EVERY ROUTE REFUSES PLAIN HTTP IN ITS PERMISSION CALLBACK, before the
+     * key is read: `https_required`, 403. The callback is what every route
+     * match runs, whatever case the path was sent in (WordPress matches
+     * `/Cadence/V1/content` to `/content`), so the route's text decides nothing.
+     */
+    public function test_every_route_refuses_plain_http_whatever_the_case_of_its_path(): void {
+        $key = $this->key(CadenceKey::issue('tenant-a',
+            ['content.publish', 'content.replace', 'translation.link', 'content.adopt'], 7));
+        $body = ['post_id' => 41, 'source' => ['post_id' => 1], 'translations' => [['post_id' => 2]]];
+        $this->assertCount(10, $this->routes);
+        foreach ($this->routes as $path => $args) {
+            $request = new WP_REST_Request($body, $key);
+            $request->route = '/Cadence/V1' . strtoupper($path);
+            WpStub::$ssl = false;
+            $r = ($args['permission_callback'])($request);
+            $this->assertInstanceOf(WP_Error::class, $r, $path);
+            $this->assertSame('https_required', $r->get_error_code(), $path);
+            $this->assertSame(['status' => 403], $r->get_error_data(), $path);
+
+            // THE TWIN: the same request over HTTPS is let through.
+            WpStub::$ssl = true;
+            $this->assertTrue(($args['permission_callback'])($request), $path);
+        }
+    }
 }

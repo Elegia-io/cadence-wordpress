@@ -91,12 +91,13 @@ final class CadenceDeleteRequest {
             return self::refuse('delete_wrong_site', 'the request was signed for another site; nothing was deleted');
         }
         $at = CadenceAdoptRequest::issued_at($fields['issued_at']);
-        if ($at === null || abs(time() - $at) > CadenceAdoptRequest::WINDOW) {
+        $now = time();
+        if ($at === null || abs($now - $at) > CadenceAdoptRequest::WINDOW) {
             return self::refuse('delete_expired', sprintf(
                 'issued_at is not a UTC ISO-8601 time within %d seconds of this site\'s clock; nothing was deleted',
                 CadenceAdoptRequest::WINDOW));
         }
-        $spent = CadenceAttestation::spend('/content/delete', $fields);
+        $spent = CadenceAttestation::spend('/content/delete', $fields, $now);
         if ($spent !== null) {
             return $spent;
         }

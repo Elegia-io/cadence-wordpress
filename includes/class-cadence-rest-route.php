@@ -68,16 +68,24 @@ final class CadenceRestRoute {
     }
 
     /**
-     * THE REFUSAL A CADENCE ROUTE ANSWERS OVER PLAIN HTTP, or null: for any
-     * other route, or over HTTPS. `is_ssl()` is what WordPress itself trusts.
+     * HTTPS OR NOTHING: `$permit`, run only over HTTPS. Over plain HTTP the
+     * answer is `https_required` (403) before the key is read: a key and a
+     * body sent in clear text are a key and a body anyone on the path holds.
+     * In the permission callback, not in a filter on the route's text, because
+     * WordPress matches routes case-insensitively and the callback is what
+     * every match runs. `is_ssl()` is what WordPress itself trusts; behind a
+     * proxy that ends TLS, wp-config.php must set `$_SERVER['HTTPS'] = 'on'`
+     * from `X-Forwarded-Proto` (see the README).
      */
-    public static function https_refusal($request): ?WP_REST_Response {
-        if (strncmp((string) $request->get_route(), '/cadence/v1/', 12) !== 0 || is_ssl()) {
-            return null;
-        }
-        $answer = self::respond(['ok' => false, 'code' => 'https_required',
-            'reason' => 'this site answers Cadence only over HTTPS; nothing was read or written']);
-        return new WP_REST_Response($answer['body'], $answer['status']);
+    public static function over_https(Closure $permit): Closure {
+        return static function ($request) use ($permit) {
+            if (!is_ssl()) {
+                return new WP_Error('https_required',
+                    'this site answers Cadence only over HTTPS; nothing was read or written',
+                    ['status' => self::STATUS['https_required']]);
+            }
+            return $permit($request);
+        };
     }
 
     /**

@@ -38,14 +38,6 @@ require_once __DIR__ . '/includes/class-cadence-admin.php';
 
 CadenceAdmin::boot();
 
-// HTTPS OR NOTHING, on every route of this namespace and before any of them
-// runs: a key and a body sent in clear text are a key and a body anyone on the
-// path holds. Behind a proxy that ends TLS, wp-config.php must set
-// `$_SERVER['HTTPS'] = 'on'` from `X-Forwarded-Proto` (see the README).
-add_filter('rest_pre_dispatch', static function ($result, $server, $request) {
-    return CadenceRestRoute::https_refusal($request) ?? $result;
-}, 10, 3);
-
 add_action('rest_api_init', static function (): void {
     register_rest_route('cadence/v1', '/translation-group', [
         'methods'  => 'POST',
@@ -82,10 +74,10 @@ add_action('rest_api_init', static function (): void {
         // draft may also edit every published post, read every draft and
         // enumerate users. The key below is scoped to a CAPABILITY and confers
         // no WordPress identity at all.
-        'permission_callback' => static function ($request): bool {
+        'permission_callback' => CadenceRestRoute::over_https(static function ($request): bool {
             return CadenceKey::authorises($request->get_header(CadenceKey::HEADER), 'translation.link')
                 && CadenceRestRoute::names_posts((array) $request->get_json_params());
-        },
+        }),
     ]);
 
     register_rest_route('cadence/v1', '/content', [
@@ -130,9 +122,9 @@ add_action('rest_api_init', static function (): void {
             $answer = CadenceRestRoute::respond($result);
             return new WP_REST_Response($answer['body'], $answer['status']);
         },
-        'permission_callback' => static function ($request): bool {
+        'permission_callback' => CadenceRestRoute::over_https(static function ($request): bool {
             return CadenceKey::authorises($request->get_header(CadenceKey::HEADER), 'content.publish');
-        },
+        }),
     ]);
 
     // ITS OWN ROUTE, not a second method on `/content`. `/content` documents
@@ -169,9 +161,9 @@ add_action('rest_api_init', static function (): void {
             $answer = CadenceRestRoute::respond($result);
             return new WP_REST_Response($answer['body'], $answer['status']);
         },
-        'permission_callback' => static function ($request): bool {
+        'permission_callback' => CadenceRestRoute::over_https(static function ($request): bool {
             return CadenceKey::authorises($request->get_header(CadenceKey::HEADER), 'content.replace');
-        },
+        }),
     ]);
 
     // READING A POST BACK, for the key that may rewrite it: the revision a
@@ -189,9 +181,9 @@ add_action('rest_api_init', static function (): void {
             $answer = CadenceRestRoute::respond($result);
             return new WP_REST_Response($answer['body'], $answer['status']);
         },
-        'permission_callback' => static function ($request): bool {
+        'permission_callback' => CadenceRestRoute::over_https(static function ($request): bool {
             return CadenceKey::authorises($request->get_header(CadenceKey::HEADER), 'content.replace');
-        },
+        }),
     ]);
 
     // CHANGING A POST'S SLUG: never part of a rewrite, always confirmed, and
@@ -208,9 +200,9 @@ add_action('rest_api_init', static function (): void {
             $answer = CadenceRestRoute::respond($result);
             return new WP_REST_Response($answer['body'], $answer['status']);
         },
-        'permission_callback' => static function ($request): bool {
+        'permission_callback' => CadenceRestRoute::over_https(static function ($request): bool {
             return CadenceKey::authorises($request->get_header(CadenceKey::HEADER), 'content.replace');
-        },
+        }),
     ]);
 
     // TRASHING A DRAFT THIS CONNECTOR CREATED, for the key that created it:
@@ -228,9 +220,9 @@ add_action('rest_api_init', static function (): void {
             $answer = CadenceRestRoute::respond($result);
             return new WP_REST_Response($answer['body'], $answer['status']);
         },
-        'permission_callback' => static function ($request): bool {
+        'permission_callback' => CadenceRestRoute::over_https(static function ($request): bool {
             return CadenceKey::authorises($request->get_header(CadenceKey::HEADER), 'content.publish');
-        },
+        }),
     ]);
 
     // ADOPTING A POST THIS PLUGIN DID NOT CREATE, and its preview. Their own
@@ -252,9 +244,9 @@ add_action('rest_api_init', static function (): void {
             $answer = CadenceRestRoute::respond($result);
             return new WP_REST_Response($answer['body'], $answer['status']);
         },
-        'permission_callback' => static function ($request): bool {
+        'permission_callback' => CadenceRestRoute::over_https(static function ($request): bool {
             return CadenceKey::authorises($request->get_header(CadenceKey::HEADER), 'content.adopt');
-        },
+        }),
     ];
     register_rest_route('cadence/v1', '/adopt/preview', $adopt('preview'));
     register_rest_route('cadence/v1', '/adopt', $adopt('run'));
@@ -273,9 +265,9 @@ add_action('rest_api_init', static function (): void {
             $answer = CadenceRestRoute::respond($result);
             return new WP_REST_Response($answer['body'], $answer['status']);
         },
-        'permission_callback' => static function ($request): bool {
+        'permission_callback' => CadenceRestRoute::over_https(static function ($request): bool {
             return CadenceKey::authorises($request->get_header(CadenceKey::HEADER), 'content.adopt');
-        },
+        }),
     ];
     register_rest_route('cadence/v1', '/adopt/release/preview', $release('release_preview'));
     register_rest_route('cadence/v1', '/adopt/release', $release('release'));

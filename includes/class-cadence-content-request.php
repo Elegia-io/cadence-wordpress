@@ -519,12 +519,13 @@ final class CadenceContentRequest {
                     'reason' => 'the request was signed for another site; nothing was written'];
         }
         $at = CadenceAdoptRequest::issued_at($fields['issued_at']);
-        if ($at === null || abs(time() - $at) > CadenceAdoptRequest::WINDOW) {
+        $now = time();
+        if ($at === null || abs($now - $at) > CadenceAdoptRequest::WINDOW) {
             return ['ok' => false, 'code' => 'publish_expired', 'reason' => sprintf(
                 'issued_at is not a UTC ISO-8601 time within %d seconds of this site\'s clock; nothing was written',
                 CadenceAdoptRequest::WINDOW)];
         }
-        return CadenceAttestation::spend('/content', $fields);
+        return CadenceAttestation::spend('/content', $fields, $now);
     }
 
     private static function validate(array $body) {

@@ -182,12 +182,13 @@ final class CadenceLinkRequest {
                     'reason' => 'the plan was signed for another site; nothing was linked'];
         }
         $at = CadenceAdoptRequest::issued_at($fields['issued_at']);
-        if ($at === null || abs(time() - $at) > CadenceAdoptRequest::WINDOW) {
+        $now = time();
+        if ($at === null || abs($now - $at) > CadenceAdoptRequest::WINDOW) {
             return ['ok' => false, 'code' => 'link_expired', 'reason' => sprintf(
                 'issued_at is not a UTC ISO-8601 time within %d seconds of this site\'s clock; nothing was linked',
                 CadenceAdoptRequest::WINDOW)];
         }
-        $spent = CadenceAttestation::spend('/translation-group', $fields);
+        $spent = CadenceAttestation::spend('/translation-group', $fields, $now);
         if ($spent !== null) {
             return $spent;
         }

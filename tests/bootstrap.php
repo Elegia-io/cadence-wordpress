@@ -535,6 +535,19 @@ final class WpdbStub {
             WpStub::$options[$m[1]] = $m[2];
             return 1;
         }
+        // THE SPENT LEDGER'S PRUNE: every `cadence_spent_` row whose expiry
+        // is below the bound, and no other option.
+        if (preg_match("/\\ADELETE FROM `wp_options` WHERE `option_name` LIKE 'cadence\\\\\\\\_spent\\\\\\\\_%' "
+                       . "AND CAST\\(`option_value` AS UNSIGNED\\) < (\\d+)\\z/s", $sql, $m) === 1) {
+            $gone = 0;
+            foreach (WpStub::$options as $name => $value) {
+                if (strncmp((string) $name, CadenceAttestation::SPENT_PREFIX, 14) === 0 && (int) $value < (int) $m[1]) {
+                    unset(WpStub::$options[$name]);
+                    $gone++;
+                }
+            }
+            return $gone;
+        }
         // A COMPARE-AND-DELETE on one option: 1 when the row held that value
         // and is gone, 0 when it held another or was not there.
         if (preg_match("/\\ADELETE FROM `wp_options` WHERE `option_name` = '([^']*)' AND `option_value` = '([^']*)'\\z/s",
@@ -1065,9 +1078,10 @@ final class WP_Post {
     ) {}
 }
 
-/** WordPress's own error type, in the two respects anything here uses it. */
+/** WordPress's own error type, in the respects anything here uses it. */
 final class WP_Error {
-    public function __construct(private string $code = '', private string $message = '') {}
+    public function __construct(private string $code = '', private string $message = '', private $data = '') {}
+    public function get_error_data() { return $this->data; }
     public function get_error_message(): string { return $this->message; }
     public function get_error_code(): string { return $this->code; }
 }

@@ -442,18 +442,20 @@ final class CadenceReplaceRequest {
         // content and excerpt still go through them: that is core's check on
         // new text. Every other column is put back to the bytes the locked
         // read holds, after the filters and before the row is written; the
-        // modified time is core's to set. One call: the filter removes itself
-        // and touches no other post a `save_post` hook may write.
+        // modified time is core's to set. SLASHED, because core unslashes
+        // `$data` after this filter: raw bytes would lose every backslash.
+        // HELD FOR THE WHOLE CALL, so a `save_post` hook re-saving this post
+        // is restored too; it touches no other post. What still moves (a hook
+        // writing the row directly) is refused under the lock below.
         $sent = array_merge(['post_title', 'post_content', 'post_modified', 'post_modified_gmt'],
                             isset($fields['excerpt']) ? ['post_excerpt'] : []);
-        $restore = static function (array $data, array $postarr) use (&$restore, $fields, $row, $sent): array {
+        $restore = static function (array $data, array $postarr) use ($fields, $row, $sent): array {
             if ((int) ($postarr['ID'] ?? 0) !== $fields['post_id']) {
                 return $data;
             }
-            remove_filter('wp_insert_post_data', $restore, PHP_INT_MAX);
             foreach (array_keys($data) as $column) {
                 if (!in_array($column, $sent, true) && property_exists($row, $column)) {
-                    $data[$column] = $row->$column;
+                    $data[$column] = wp_slash($row->$column);
                 }
             }
             return $data;
@@ -488,6 +490,30 @@ final class CadenceReplaceRequest {
         if (!is_int($id) || $id < 1) {
             return self::release($wpdb, ['ok' => false, 'code' => 'update_failed',
                 'reason' => 'WordPress returned no post id and no error']);
+        }
+
+        // THE ROW, READ BACK UNDER THE SAME LOCK, MAY DIFFER FROM THE LOCKED
+        // READ ONLY IN THE COLUMNS THIS REQUEST SENT. Anything else that moved
+        // -- a hook on `save_post` writing the row, a filter that ran after
+        // the restoring one -- is text or state nobody confirmed, so the
+        // rewrite is rolled back and the columns are named.
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- the row as this transaction wrote it; a cached read could not show it.
+        $after = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$wpdb->posts} WHERE ID = %d", $id));
+        if ($after === null) {
+            return self::release($wpdb, ['ok' => false, 'code' => 'update_failed',
+                'reason' => 'the post could not be read back after the rewrite, so the rewrite was not kept']);
+        }
+        $moved = [];
+        foreach (get_object_vars($row) as $column => $value) {
+            if (!in_array($column, $sent, true) && property_exists($after, $column)
+                    && (string) $after->$column !== (string) $value) {
+                $moved[] = $column;
+            }
+        }
+        if ($moved !== []) {
+            return self::release($wpdb, ['ok' => false, 'code' => 'update_failed',
+                'reason' => sprintf('saving the rewrite also changed %s, which this request did not send; '
+                    . 'the rewrite was not kept', implode(', ', $moved))]);
         }
 
         // THE CONFIRMATION IS SPENT IN THE SAME TRANSACTION AS THE TEXT, so a

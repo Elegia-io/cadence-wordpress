@@ -753,8 +753,10 @@ final class ReplaceRequestTest extends TestCase {
         $this->assertStringContainsString('WHERE ID = ' . $published['post_id'], $log[1] ?? '');
         $this->assertSame('UPDATE (wp_update_post)', $log[2] ?? null,
             'the write did not happen between the locking read and the release');
-        $this->assertSame('COMMIT', $log[3] ?? null);
-        $this->assertCount(4, $log, 'the row was touched more times than the sequence allows');
+        // The row read back under the same lock, to refuse an unsent column that moved.
+        $this->assertSame('SELECT * FROM wp_posts WHERE ID = ' . $published['post_id'], $log[3] ?? null);
+        $this->assertSame('COMMIT', $log[4] ?? null);
+        $this->assertCount(5, $log, 'the row was touched more times than the sequence allows');
     }
 
     /**
@@ -1661,6 +1663,59 @@ final class ReplaceRequestTest extends TestCase {
         $this->assertSame($excerpt, WpStub::$posts[$p['post_id']]['post_excerpt']);
         $this->assertSame('<p>New </p>', WpStub::$posts[$p['post_id']]['post_content']);
         $this->assertSame([], WpHooks::$filters['wp_insert_post_data'], 'the restoring filter outlived its call');
+    }
+
+    /**
+     * A RESTORED COLUMN KEEPS ITS BACKSLASHES. Core hands `wp_insert_post_data`
+     * slashed values and unslashes after, so raw bytes put back there lost
+     * every backslash: an unsent `a\b` was stored `ab`.
+     */
+    #[Group('wpml')]
+    public function test_an_unsent_excerpt_keeps_its_backslashes(): void {
+        $p = $this->publish();
+        WpStub::$posts[$p['post_id']]['post_excerpt'] = 'a\\b \\\\ "q"';
+        WpStub::$posts[$p['post_id']]['post_password'] = 'p\\w';
+        $r = $this->replace($this->body($p));
+        $this->assertTrue($r['ok'], $r['reason'] ?? '');
+        $this->assertSame('a\\b \\\\ "q"', WpStub::$posts[$p['post_id']]['post_excerpt']);
+        $this->assertSame('p\\w', WpStub::$posts[$p['post_id']]['post_password']);
+    }
+
+    /**
+     * A `save_post` HOOK THAT RE-SAVES THE POST still cannot rewrite an
+     * unsent column: the restoring filter holds for the whole call.
+     */
+    #[Group('wpml')]
+    public function test_a_save_post_hook_resaving_the_post_leaves_the_unsent_excerpt(): void {
+        $p = $this->publish();
+        $excerpt = 'Book <iframe src="https://maps.example/x"></iframe> here';
+        WpStub::$posts[$p['post_id']]['post_excerpt'] = $excerpt;
+        WpStub::$save_pre = static fn (string $s): string => (string) preg_replace('#<iframe.*?</iframe>#', '', $s);
+        WpStub::$on_save_post = static function (int $id): void {
+            wp_update_post(['ID' => $id, 'post_title' => wp_slash(get_post($id)->post_title)]);
+        };
+        $r = $this->replace($this->body($p));
+        $this->assertTrue($r['ok'], $r['reason'] ?? '');
+        $this->assertSame($excerpt, WpStub::$posts[$p['post_id']]['post_excerpt']);
+    }
+
+    /**
+     * ANY UNSENT COLUMN THAT STILL MOVED rolls the rewrite back under a named
+     * branch: here a `save_post` hook writes the excerpt straight to the row.
+     */
+    #[Group('wpml')]
+    public function test_an_unsent_column_changed_by_a_hook_rolls_the_rewrite_back(): void {
+        $p = $this->publish();
+        WpStub::$posts[$p['post_id']]['post_excerpt'] = 'Kept';
+        WpStub::$on_save_post = static function (int $id): void {
+            $GLOBALS['wpdb']->update('wp_posts', ['post_excerpt' => 'Changed'], ['ID' => $id]);
+        };
+        $r = $this->replace($this->body($p));
+        $this->assertSame('update_failed', $r['code'] ?? null, $r['reason'] ?? '');
+        $this->assertStringContainsString('post_excerpt', $r['reason']);
+        $log = $GLOBALS['wpdb']->log;
+        $this->assertSame('ROLLBACK', end($log));
+        $this->assertNotContains('COMMIT', $log);
     }
 
     /** Twin: a sent excerpt is written, through the same save filter as the title and content. */

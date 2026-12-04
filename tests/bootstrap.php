@@ -133,6 +133,9 @@ final class WpStub {
      */
     public static $save_pre = null;
 
+    /** When set, run once after `wp_update_post` writes, as a `save_post` hook: fn(int $post_id). */
+    public static $on_save_post = null;
+
     /** @var list<array{int, string, string}> each `wp_check_for_changed_slugs`: id, before, after */
     public static array $changed_slugs = [];
 
@@ -390,6 +393,7 @@ final class WpStub {
         self::$update_fails = null;
         self::$update_returns_zero = false;
         self::$save_pre = null;
+        self::$on_save_post = null;
         self::$changed_slugs = [];
         WpHooks::$filters['wp_insert_post_data'] = [];
         self::$post_read_fails = false;
@@ -1162,16 +1166,19 @@ function wp_update_post(array $postarr, bool $wp_error = false) {
     if (!isset(WpStub::$posts[$id])) {
         return $id;
     }
+    // SLASHED UNTIL THE ROW IS WRITTEN, in core's order: the caller's fields
+    // arrive slashed, the merged-in ones are `wp_slash`ed by `wp_update_post`,
+    // the save filters and `wp_insert_post_data` see slashed values, and only
+    // then does `wp_insert_post` unslash. A caller that did not `wp_slash`
+    // first, or a `wp_insert_post_data` filter that hands back raw bytes,
+    // loses every backslash.
     $data = [];
     foreach (['post_title', 'post_content', 'post_status', 'post_password', 'post_name',
               'post_excerpt'] as $field) {
         if (array_key_exists($field, $postarr)) {
-            // UNSLASHED, as core's `wp_insert_post` does to every field it is
-            // handed (see `add_post_meta` below): a caller that did not
-            // `wp_slash` first loses every backslash.
-            $data[$field] = is_string($postarr[$field]) ? stripslashes($postarr[$field]) : $postarr[$field];
+            $data[$field] = $postarr[$field];
         } elseif ($cached !== null) {
-            $data[$field] = $cached->$field;
+            $data[$field] = wp_slash($cached->$field);
         }
     }
     // THE SAVE FILTERS RUN OVER THE WHOLE MERGED ROW, sent fields and
@@ -1187,7 +1194,13 @@ function wp_update_post(array $postarr, bool $wp_error = false) {
         $data = $cb($data, $postarr, $postarr, true);
     }
     foreach ($data as $field => $value) {
-        WpStub::$posts[$id][$field] = $value;
+        WpStub::$posts[$id][$field] = is_string($value) ? stripslashes($value) : $value;
+    }
+    // `save_post`, once: a hook that re-saves the post it was handed.
+    if (WpStub::$on_save_post !== null) {
+        $hook = WpStub::$on_save_post;
+        WpStub::$on_save_post = null;
+        $hook($id);
     }
     return $id;
 }

@@ -1232,6 +1232,12 @@ final class PluginTest extends TestCase {
             $this->assertInstanceOf(WP_Error::class, $r, $path);
             $this->assertSame('https_required', $r->get_error_code(), $path);
             $this->assertSame(['status' => 403], $r->get_error_data(), $path);
+            // BEFORE THE KEY IS READ: no key, and a key that is not one, are
+            // refused for HTTP and not for the key.
+            foreach ([WP_REST_Request::NO_KEY, [strtolower(CadenceKey::HEADER) => 'not-a-key']] as $headers) {
+                $bare = new WP_REST_Request($body, $headers);
+                $this->assertSame('https_required', ($args['permission_callback'])($bare)->get_error_code(), $path);
+            }
 
             // THE TWIN: the same request over HTTPS is let through.
             WpStub::$ssl = true;

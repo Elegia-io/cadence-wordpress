@@ -76,6 +76,20 @@ machine-translate each piece by itself. Switch the mode off in WPML to publish.
 
 == Changelog ==
 
+= 0.18.1 =
+* A slug change (`/content/reslug`) now writes the slug and nothing else. It
+  used to save the whole post again, and WordPress's HTML filter then removed
+  markup it does not allow from the title, content and excerpt: an embedded
+  map, booking form or Custom HTML block was lost on a slug change. The post's
+  "last modified" time no longer changes on a slug change.
+* A slug that WordPress cleans down to nothing (`!!!`) is now refused
+  (`bad_reslug`) instead of being replaced by one made from the title.
+* A replace (`/content/replace`) now writes only the title, content and, when
+  sent, the excerpt. An excerpt it does not send is no longer passed through the
+  HTML filter, and keeps its backslashes. If something else on the site changes
+  any other field of the post while the replace is saved, the replace is
+  refused (`update_failed`) and nothing is written.
+
 = 0.18.0 =
 * A replace that carries a `retranslate` confirmation (the client asked for a
   new translation and has not seen it) now changes only a draft or a pending

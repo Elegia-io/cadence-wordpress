@@ -145,6 +145,15 @@ publishes and revises holds both, ticked on the same key; a pipeline that only
 ever publishes cannot rewrite anything, even its own posts, without this being
 granted separately.
 
+**A route writes only what its signed request names.** `/content/reslug` writes
+the slug alone (WordPress's `sanitize_title` and unique-slug rules still apply,
+and the old slug still redirects); it does not save the post again, so no save
+filter rewrites the text and the modified time does not move. A slug that
+sanitizes to nothing is refused with `bad_reslug`. `/content/replace` writes the
+title, the content and, when sent, the excerpt; every other field keeps the
+bytes it had, and a replace during which something else changed one of them is
+refused with `update_failed`, nothing written.
+
 **What a capability may act on is a second question from what it may do.**
 `translation.link` reaches the posts this connector created and nothing else, so
 a key cannot write a translation group over a page a human wrote, a shop product

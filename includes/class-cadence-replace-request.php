@@ -317,12 +317,14 @@ final class CadenceReplaceRequest {
         }
 
         try {
-            // The two fields a replacement overwrites, and the status a
-            // retranslate is refused over: a refusal over anything else
-            // would refuse work that is safe.
+            // The whole row: the refusals below read only the two fields a
+            // replacement overwrites and the status a retranslate is refused
+            // over (a refusal over anything else would refuse work that is
+            // safe), and `write` puts every column the request did not send
+            // back to what this read holds.
             // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- a prepared SELECT ... FOR UPDATE row lock; no API takes one, and a cached read would defeat the lock.
             $row = $wpdb->get_row($wpdb->prepare(
-                "SELECT post_title, post_content, post_status FROM {$wpdb->posts} WHERE ID = %d FOR UPDATE",
+                "SELECT * FROM {$wpdb->posts} WHERE ID = %d FOR UPDATE",
                 $fields['post_id']));
             // Null for a row that is not there and for a read that failed
             // alike, and the answer is the same either way: this connector
@@ -406,7 +408,7 @@ final class CadenceReplaceRequest {
                         $fields['post_id'], $actual, $fields['revision'])]);
             }
 
-            return self::write($wpdb, $fields, $attested, $spent);
+            return self::write($wpdb, $fields, $attested, $spent, $row);
         } catch (Throwable $e) {
             // Any plugin on the site can hang code on `save_post`, and code
             // that throws inside an open transaction would otherwise leave the
@@ -431,20 +433,52 @@ final class CadenceReplaceRequest {
      *
      * @param array{piece_id: string, post_id: int, revision: string, title: string, content: string} $fields
      */
-    private static function write(object $wpdb, array $fields, array $attested, ?string $spent): array {
+    private static function write(object $wpdb, array $fields, array $attested, ?string $spent,
+                                  object $row): array {
+        // ONLY THE COLUMNS THE REQUEST SENT ARE WRITTEN (issue 45). Core's
+        // `wp_update_post` merges the stored row and passes all of it through
+        // the save filters -- kses, for a REST request -- so an excerpt the
+        // rewrite never sent came back without its `<iframe>`. The sent title,
+        // content and excerpt still go through them: that is core's check on
+        // new text. Every other column is put back to the bytes the locked
+        // read holds, after the filters and before the row is written; the
+        // modified time is core's to set. SLASHED, because core unslashes
+        // `$data` after this filter: raw bytes would lose every backslash.
+        // HELD FOR THE WHOLE CALL, so a `save_post` hook re-saving this post
+        // is restored too; it touches no other post. What still moves (a hook
+        // writing the row directly) is refused under the lock below.
+        $sent = array_merge(['post_title', 'post_content', 'post_modified', 'post_modified_gmt'],
+                            isset($fields['excerpt']) ? ['post_excerpt'] : []);
+        $restore = static function (array $data, array $postarr) use ($fields, $row, $sent): array {
+            if ((int) ($postarr['ID'] ?? 0) !== $fields['post_id']) {
+                return $data;
+            }
+            foreach (array_keys($data) as $column) {
+                if (!in_array($column, $sent, true) && property_exists($row, $column)) {
+                    $data[$column] = wp_slash($row->$column);
+                }
+            }
+            return $data;
+        };
+        add_filter('wp_insert_post_data', $restore, PHP_INT_MAX, 2);
         // SLASHED, because core unslashes every field it is handed: text
         // passed as it is loses each backslash (`1\95` is stored as `195`).
-        $id = wp_update_post(wp_slash([
-            'ID'           => $fields['post_id'],
-            'post_title'   => $fields['title'],
-            'post_content' => $fields['content'],
-            // NO `post_status`, AND NO IDENTIFIER. Whether the piece is in
-            // front of the public is not a rewrite's decision: republishing
-            // something a human took down is the same destruction one field
-            // across, and it would be reported as a successful rewrite. The
-            // identifier already on the post is what this request matched
-            // against, so writing it again could only change it.
-        ] + (isset($fields['excerpt']) ? ['post_excerpt' => $fields['excerpt']] : [])), true);
+        try {
+            $id = wp_update_post(wp_slash([
+                'ID'           => $fields['post_id'],
+                'post_title'   => $fields['title'],
+                'post_content' => $fields['content'],
+                // NO `post_status`, AND NO IDENTIFIER. Whether the piece is in
+                // front of the public is not a rewrite's decision: republishing
+                // something a human took down is the same destruction one field
+                // across, and it would be reported as a successful rewrite. The
+                // identifier already on the post is what this request matched
+                // against, so writing it again could only change it.
+            ] + (isset($fields['excerpt']) ? ['post_excerpt' => $fields['excerpt']] : [])), true);
+        } finally {
+            // Gone even when core stopped before the row was written, or threw.
+            remove_filter('wp_insert_post_data', $restore, PHP_INT_MAX);
+        }
 
         // WP_Error, or 0, and neither is an exception -- exactly as on the
         // insert path. Read as an id, `0` is falsy, which is what "no post"
@@ -456,6 +490,30 @@ final class CadenceReplaceRequest {
         if (!is_int($id) || $id < 1) {
             return self::release($wpdb, ['ok' => false, 'code' => 'update_failed',
                 'reason' => 'WordPress returned no post id and no error']);
+        }
+
+        // THE ROW, READ BACK UNDER THE SAME LOCK, MAY DIFFER FROM THE LOCKED
+        // READ ONLY IN THE COLUMNS THIS REQUEST SENT. Anything else that moved
+        // -- a hook on `save_post` writing the row, a filter that ran after
+        // the restoring one -- is text or state nobody confirmed, so the
+        // rewrite is rolled back and the columns are named.
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- the row as this transaction wrote it; a cached read could not show it.
+        $after = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$wpdb->posts} WHERE ID = %d", $id));
+        if ($after === null) {
+            return self::release($wpdb, ['ok' => false, 'code' => 'update_failed',
+                'reason' => 'the post could not be read back after the rewrite, so the rewrite was not kept']);
+        }
+        $moved = [];
+        foreach (get_object_vars($row) as $column => $value) {
+            if (!in_array($column, $sent, true) && property_exists($after, $column)
+                    && (string) $after->$column !== (string) $value) {
+                $moved[] = $column;
+            }
+        }
+        if ($moved !== []) {
+            return self::release($wpdb, ['ok' => false, 'code' => 'update_failed',
+                'reason' => sprintf('saving the rewrite also changed %s, which this request did not send; '
+                    . 'the rewrite was not kept', implode(', ', $moved))]);
         }
 
         // THE CONFIRMATION IS SPENT IN THE SAME TRANSACTION AS THE TEXT, so a

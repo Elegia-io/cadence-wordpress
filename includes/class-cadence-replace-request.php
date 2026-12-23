@@ -281,8 +281,7 @@ final class CadenceReplaceRequest {
         // ever fires over a post this key reaches that IS the piece named:
         // the hint never answers about somebody else's post, and a guessed
         // identifier on an owned post answers `identifier_mismatch` whatever
-        // its type. Pinned by
-        // `ReplaceRequestTest::test_the_type_scope_cannot_be_asked_about_a_post_that_is_not_the_piece`.
+        // its type.
         if ($post_types !== null && !in_array(get_post_type($fields['post_id']), $post_types, true)) {
             // `/content`'s shape: the key's own scope list, never the type
             // the post is in.

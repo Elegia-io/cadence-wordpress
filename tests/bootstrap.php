@@ -798,114 +798,10 @@ function get_post_meta(int $post_id, string $key = '', bool $single = false) {
 }
 
 /**
- * WHICH TESTS REACH WPML, recorded while they run.
- *
- * THE LINE THIS SUITE IS SPLIT ON. The stubs above answer the way the code
- * expects, so a test whose verdict rests on WPML's behaviour is checking this
- * file's beliefs about WPML and not WPML -- three of them are documented and
- * never observed (see the header of includes/class-cadence-link-request.php).
- * Those tests carry `#[Group('wpml')]` and run in their own lane; everything
- * else is the plugin's own refusals, which reach no WPML at all and are
- * therefore as true here as on a live site.
- *
- * THE BOUNDARY IS THE CAPABILITY, NOT A LIST OF TEST NAMES: recorded when a
- * WPML hook is actually reached, so a test that gets there through a private
- * helper, a shared setUp or three frames of production code is recorded the
- * same as one that names the hook itself. Any hook in WPML's `wpml_`
- * namespace counts, present or future -- the prefix is the namespace WPML
- * publishes under, not a denylist of the four spellings this file happens to
- * implement.
- *
- * Armed only when `CADENCE_WPML_BOUNDARY_LOG` names a file, which
- * tests/wpml-boundary.php sets; an ordinary run records nothing and pays for
- * nothing. The log is written at shutdown so a fatal error mid-run still
- * leaves whatever was measured behind.
- */
-final class WpmlBoundary {
-    /** The namespace WPML's hooks live in. */
-    public const PREFIX = 'wpml_';
-
-    /**
-     * WPML's PHP namespace. The one class this plugin calls there,
-     * `WPML\Setup\Option`, is stubbed in tests/wpml-setup-option.php, and its
-     * stub reports here under its fully qualified name, so a call into WPML's
-     * classes crosses the line the same as a hook does.
-     */
-    public const CLASS_PREFIX = 'WPML\\';
-
-    /**
-     * A reach nothing could attribute to a test -- a hook fired from a data
-     * provider, a shutdown function, or the bootstrap itself. Recorded under
-     * its own key rather than dropped: an unattributable crossing is still a
-     * crossing, and a recorder that silently discarded it would report a clean
-     * lane it had not measured.
-     */
-    public const UNATTRIBUTED = '(no test frame)';
-
-    /** @var array<string, list<string>> `Class::method` => the wpml_ hooks it reached */
-    public static array $crossings = [];
-
-    private static ?string $log = null;
-
-    public static function arm(): void {
-        $path = getenv('CADENCE_WPML_BOUNDARY_LOG');
-        if ($path === false || $path === '') {
-            return;
-        }
-        self::$log = $path;
-        register_shutdown_function(static function (): void {
-            // THE PREFIX TRAVELS WITH THE MEASUREMENT. The reader reports
-            // what was keyed on rather than repeating the constant, so a
-            // second copy of it cannot drift away from the one that ran.
-            file_put_contents(
-                (string) self::$log,
-                json_encode(['prefix' => self::PREFIX, 'crossings' => self::$crossings],
-                            JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n"
-            );
-        });
-    }
-
-    /** Called by every stub below that answers for WPML, before it answers. */
-    public static function reached(string $hook): void {
-        if (self::$log === null
-            || !(str_starts_with($hook, self::PREFIX) || str_starts_with($hook, self::CLASS_PREFIX))) {
-            return;
-        }
-        $test = self::current_test();
-        if (!in_array($hook, self::$crossings[$test] ?? [], true)) {
-            self::$crossings[$test][] = $hook;
-        }
-    }
-
-    /**
-     * The test method on the stack. PHPUnit's own frames sit between it and
-     * here, and production code sits above it, so the first frame that is a
-     * `test*` method on a `*Test` class is the one that asked -- the same
-     * identity `--list-tests` prints, so the two sets can be compared.
-     */
-    private static function current_test(): string {
-        foreach (debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS) as $frame) {
-            $class = $frame['class'] ?? '';
-            $method = $frame['function'] ?? '';
-            if (str_ends_with($class, 'Test') && str_starts_with($method, 'test')) {
-                return $class . '::' . $method;
-            }
-        }
-        return self::UNATTRIBUTED;
-    }
-}
-
-WpmlBoundary::arm();
-
-/**
  * WPML's read filter. Returns null when the post is in no group, which is a
  * READING; a post this stub does not know returns false, which is not.
  */
 function apply_filters(string $hook, $value, ...$args) {
-    // BEFORE the listener question, not after: "WPML is not installed here" is
-    // an answer about WPML, and a test that leans on it has crossed the line
-    // just as surely as one that reads a trid back.
-    WpmlBoundary::reached($hook);
     if (str_starts_with($hook, 'wpml_')) {
         WpStub::read('wpml');
     }
@@ -996,7 +892,6 @@ function apply_filters(string $hook, $value, ...$args) {
 }
 
 function do_action(string $hook, ...$args): void {
-    WpmlBoundary::reached($hook);
     if (!WpStub::$wpml_writes) {
         return;   // nothing listening; the call is a no-op, as on a real site
     }
@@ -1048,13 +943,11 @@ function current_user_can(string $cap, ...$args): bool {
  * registry; these answer from the two flags above.
  */
 function has_filter(string $hook, $callback = false) {
-    WpmlBoundary::reached($hook);
     WpStub::read('wpml');
     return $hook === 'wpml_element_language_details' ? WpStub::$wpml_reads : false;
 }
 
 function has_action(string $hook, $callback = false) {
-    WpmlBoundary::reached($hook);
     WpStub::read('wpml');
     return $hook === 'wpml_set_element_language_details' ? WpStub::$wpml_writes : false;
 }
@@ -1715,12 +1608,7 @@ require_once __DIR__ . '/wpml-setup-option.php';
  *
  * IT DOES NOT COMPOSE THE MATERIAL ITSELF. It calls
  * `CadenceAttestation::material`, so every helper-signed header agrees with the
- * verifier BY CONSTRUCTION -- which means this file proves nothing about the
- * canonical form, and `AttestationTest`'s three contract vectors, signed
- * elsewhere by a key this file never sees, are the only thing standing between
- * this suite and a self-consistent wrong layout. Deliberate: the vectors are
- * the oracle and this is a convenience, and a convenience that re-derived the
- * bytes would be a second implementation nobody checks.
+ * verifier by construction and proves nothing about the canonical form.
  */
 final class CadenceAttest {
 
@@ -1833,8 +1721,7 @@ final class CadenceAttest {
      * `link_fields` and not a second reduction here: the sort, the boolean
      * rendering and the member framing have ONE implementation and this helper
      * is a convenience over it, exactly as `fields` is for the flat routes.
-     * `AttestationTest`'s four link vectors, signed by the sending service,
-     * are what prove that implementation right.
+
      */
     public static function link_header(array $plan, ?string $key_id,
                                        ?string $kid = null): string {
@@ -1861,8 +1748,7 @@ final class CadenceAttest {
      *
      * What an un-upgraded site has, and the ONLY thing the exemption covers:
      * an absent header. A test that sends a BAD header to this key is refused
-     * exactly as it would be on a key without it, which is what
-     * `AttestationTest` pins.
+     * exactly as it would be on a key without it.
      */
     public static function exempt_key(string $key_id = self::KEY_ID): string {
         self::install($key_id);

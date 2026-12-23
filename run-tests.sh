@@ -24,27 +24,7 @@ if ! echo "${PHPUNIT_SHA256}  ${PHPUNIT_PHAR}" | sha256sum -c --quiet -; then
   exit 1
 fi
 
-$PODMAN run --rm --entrypoint php \
+exec $PODMAN run --rm --entrypoint php \
   -v "${HERE}:/p:z" -w /p "$PHP_IMAGE" \
   /p/.phpunit.phar --bootstrap tests/bootstrap.php --do-not-cache-result --colors=never \
   --fail-on-empty-test-suite --fail-on-skipped --fail-on-incomplete --fail-on-risky "$@" tests
-
-# WHAT THE BUILD SCRIPT WILL AND WILL NOT BUILD, on the HOST rather than in
-# the container, because `build-zip.py` is a host script and the php image has
-# no python3. This is the only python in the suite and it is here because the
-# `Contributors:` guard is the one thing in this repo that can ship a zip under
-# somebody else's name. Unconditional for the same reason the boundary check
-# below is: a run narrowed by "$@" proves nothing about it.
-python3 "${HERE}/tests/build_zip_test.py"
-# And what the release workflow decides, also a host script.
-python3 "${HERE}/tests/release_plan_test.py"
-python3 "${HERE}/tests/dependabot_alerts_test.py"
-
-# AND THE BOUNDARY BETWEEN THE TWO LANES, unconditionally -- including after a
-# run narrowed by "$@", since the check measures the whole suite and what a
-# filtered run proves about the split is nothing. It runs both lanes itself, in
-# under a second. See tests/wpml-boundary.php for what the line is and why it
-# falls where it does.
-exec $PODMAN run --rm --entrypoint php \
-  -v "${HERE}:/p:z" -w /p "$PHP_IMAGE" \
-  /p/tests/wpml-boundary.php

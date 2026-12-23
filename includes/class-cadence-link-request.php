@@ -211,8 +211,7 @@ final class CadenceLinkRequest {
         // THE VERSION IS RECORDED, NEVER CONSULTED. The plugin supports WPML
         // 4.5 or newer, and a refusal here names the WPML the site reports,
         // so a support report says which one was in play. It is the value of
-        // the refusal's `wpml_version` and nothing else:
-        // tests/WpmlVersionNotAGateTest.php fails if it reaches a condition.
+        // the refusal's `wpml_version` and nothing else.
         if (!has_filter('wpml_element_language_details') || !has_action('wpml_set_element_language_details')) {
             return array_filter(['ok' => false, 'code' => 'wpml_unavailable', 'reason' =>
                 'nothing on this site implements the WPML translation-group hooks, so a link cannot be read or written here',
@@ -310,9 +309,7 @@ final class CadenceLinkRequest {
         // post carrying no key stamp is admitted to ANY key that reaches it,
         // because every piece published before the stamp existed carries none
         // and refusing them would break every link over content already live.
-        // See `CadenceKey::created_by`. That set never grows, and
-        // `LinkRequestTest::test_a_second_key_can_link_posts_published_before_stamping`
-        // pins that behaviour.
+        // See `CadenceKey::created_by`. That set never grows.
         foreach ($posts as $p) {
             if (!CadenceKey::reaches($p['post_id'], $key_id)) {
                 // The id and the claim, and nothing else. Not whether the site
@@ -362,11 +359,9 @@ final class CadenceLinkRequest {
             // not two: `reaches` is the conjunction of the two predicates,
             // merged because the pair of codes was an oracle.)
             //
-            // THE POSITION IS PINNED, not merely argued here: move this block
-            // above the reach check and
-            // `LinkRequestTest::test_the_type_scope_cannot_be_asked_about_a_post_this_key_does_not_reach`
-            // fails, because two posts outside the key's reach stop answering
-            // with the same refusal.
+            // THE POSITION MATTERS: move this block above the reach check and
+            // two posts outside the key's reach stop answering with the same
+            // refusal.
             //
             // `null` names no type and means ANY, so a key issued before the
             // field existed links what it always linked.

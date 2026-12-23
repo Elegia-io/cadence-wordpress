@@ -17,10 +17,8 @@ final class CadenceRestRoute {
      * THE PLUGIN'S OWN VERSION, mirroring the `Version:` line in the plugin
      * header. Duplicated rather than parsed from the header at request time --
      * this is read on every authenticated reply, and a file read plus a regex
-     * per request is a cost the header comment does not need to impose. The
-     * two are tied together by `PluginTest::test_the_header_declares_a_plugin_and_the_licence_it_ships`,
-     * which reads the header directly and fails the moment a release bumps one
-     * without the other, so drift is caught rather than merely discouraged.
+     * per request is a cost the header comment does not need to impose.
+     * `release-plan.py` refuses a release where the two disagree.
      */
     public const VERSION = '0.19.0';
 
@@ -48,8 +46,7 @@ final class CadenceRestRoute {
      * to ask about and every answer would be "no". The authorisation now lives
      * in the key's own capability set (`CadenceKey::authorises`), and this is
      * the shape check that used to travel with it -- kept because a body this
-     * cannot read must be refused before the handler reads it, and because the
-     * ids it extracts are compared by test against the ids the handler writes.
+     * cannot read must be refused before the handler reads it.
      *
      * AND IT IS NOT THE AUTHORISATION EITHER, still. `translation.link` no
      * longer reaches any post on the site -- `CadenceKey::scope_admits` and
@@ -113,9 +110,7 @@ final class CadenceRestRoute {
         if (($result['ok'] ?? false) === true) {
             $body = $meta + ['ok' => true];
             // A NAMED SET, so a writer's new key does not reach the caller by
-            // accident -- and does not fail to reach it silently either, since
-            // `test_a_rewrite_answers_200_and_carries_the_new_revision` asks
-            // for the one a replacement cannot be made without.
+            // accident. A replacement cannot be made without `revision`.
             foreach (['written', 'post_id', 'created', 'revision',
                       'attestation', 'attestation_kid', 'confirmation_kind'] as $k) {
                 if (array_key_exists($k, $result)) {
@@ -190,12 +185,9 @@ final class CadenceRestRoute {
      * EVERY REFUSAL CODE, AND THE ANSWER IT IS.
      *
      * An explicit table rather than three `in_array` branches with a default,
-     * because a code's classification then has somewhere to be MISSING from --
-     * `test_every_published_refusal_code_is_mapped` asks whether the code is a
-     * key here, which it can answer. Inferring it from the status cannot: 500
-     * is both "unclassified" and the honest answer for `insert_failed`, so a
-     * test that keys on the number cannot tell a deliberate 500 from a code
-     * nobody classified.
+     * because a code's classification then has somewhere to be MISSING from.
+     * The status alone cannot show that: 500 is both "unclassified" and the
+     * honest answer for `insert_failed`.
      *
      * 400 -- the request is wrong however many times it is sent.
      * 403 -- the key is genuine and may not act on what the request names.
@@ -374,7 +366,7 @@ final class CadenceRestRoute {
         }
         // The source is a post like any other, and is written like any other,
         // so it is authorised like any other. It leads because that is the
-        // order `run` writes in, and the two orders are compared by test.
+        // order `run` writes in.
         $posts = array_merge([$body['source']], $body['translations']);
         // A JSON object decodes to a PHP array too, so only the KEYS separate
         // the documented `[{...}, {...}]` from an `{"a": {...}}` that would

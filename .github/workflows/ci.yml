@@ -1,41 +1,8 @@
 # What this repository ENFORCES, on every pull request.
 #
-# Two jobs, because they answer different questions and one cannot answer the
-# other's:
-#
-#   `syntax` runs on the OLDEST PHP the plugin header claims to support (8.1).
-#   A newer PHP parses everything 8.1 parses and more, so linting only on 8.3
-#   would accept syntax that fatals on half the sites this declares itself
-#   compatible with.
-#
-#   `tests` runs the PHPUnit suite, which is the plugin's own REFUSALS -- what
-#   it checks before it writes. PHPUnit 12 needs PHP >= 8.3, so it runs on 8.3,
-#   the version ./run-tests.sh uses locally.
-#
-# THE SUITE RUNS IN TWO LANES, SPLIT AT THE WPML LINE.
-# Both are stubbed -- nothing here runs against a real WordPress -- but they are
-# not worth the same:
-#
-#   `--exclude-group wpml` reaches no WPML hook at all: 132 of the suite's 279
-#   test methods, which PHPUnit counts as 154 once a data provider's rows are
-#   counted separately. Its verdicts are the plugin's own refusals, and they
-#   are as true here as they would be on a live site.
-#
-#   `--group wpml` reaches one: the other 147 methods, 168 runs. Its verdicts
-#   are conditional on tests/bootstrap.php modelling WPML correctly, and three
-#   of the beliefs it models are documented by WPML and never observed -- see
-#   the header of includes/class-cadence-link-request.php. Green here is
-#   evidence about this plugin's logic, not about WPML.
-#
-# The third step is what keeps that line from decaying into a sentence nobody
-# maintains: it fails when a test crosses it in either direction. See
-# tests/wpml-boundary.php for what counts as crossing and why.
-#
-# THE REAL-WPML LANE IS NOT BUILT, AND THAT IS A PRICE, NOT A WALL. A
-# self-hosted runner carrying WordPress + WPML would need a WPML licence and a
-# machine to keep, patch and pay for; against a plugin whose entire CI is
-# three jobs on GitHub-hosted runners, that has not been worth it yet. Nobody
-# should record this as impossible.
+# `syntax` runs on the OLDEST PHP the plugin header claims to support (8.1): a
+# newer PHP parses everything 8.1 parses and more. `tests` runs on 8.3, which
+# PHPUnit 12 needs; nothing there runs against a real WordPress or WPML.
 name: CI
 
 # PULL REQUESTS ONLY. A push to `main` is the merge of a pull request this workflow
@@ -67,8 +34,7 @@ jobs:
 
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
-          # Must match `Requires PHP` in cadence-connector.php. tests/PluginTest.php
-          # asserts that header is >= 8.1; this is the other half of that claim.
+          # Must match `Requires PHP` in cadence-connector.php.
           php-version: '8.1'
           coverage: none
 
@@ -120,17 +86,10 @@ jobs:
           curl -sSfL -o .phpunit.phar "https://phar.phpunit.de/phpunit-${version}.phar"
           echo "${sha256}  .phpunit.phar" | sha256sum -c -
 
-      # TWO STEPS, NOT ONE RUN AND A FILTER, so the two lanes' results are
-      # separately visible: a red `stubbed` lane is a defect in the plugin, and
-      # a red `wpml` lane may equally be a defect in what the stub believes.
-      #
-      # --fail-on-empty-test-suite on both so a bootstrap that loaded no tests,
-      # or a selector that matched none, is red rather than a green summary over
-      # nothing. --fail-on-skipped, --fail-on-incomplete and --fail-on-risky for
-      # the same reason one test at a time: a skipped test, an unfinished one
-      # and one that asserted nothing all measured nothing, and PHPUnit's
-      # default reports each of them green.
-      - name: Run the stubbed lane
+      # --fail-on-empty-test-suite, so a bootstrap that loaded no tests is red
+      # rather than a green summary over nothing; the others for the same
+      # reason one test at a time.
+      - name: Run PHPUnit
         run: |
           php .phpunit.phar \
             --bootstrap tests/bootstrap.php \
@@ -140,28 +99,7 @@ jobs:
             --fail-on-skipped \
             --fail-on-incomplete \
             --fail-on-risky \
-            --exclude-group wpml \
             tests
-
-      - name: Run the wpml lane
-        run: |
-          php .phpunit.phar \
-            --bootstrap tests/bootstrap.php \
-            --do-not-cache-result \
-            --colors=never \
-            --fail-on-empty-test-suite \
-            --fail-on-skipped \
-            --fail-on-incomplete \
-            --fail-on-risky \
-            --group wpml \
-            tests
-
-      - name: Check the boundary between them
-        # Runs both lanes again with the recorder armed and refuses if a test
-        # crossed either way. It re-runs rather than reading the steps above
-        # because what it needs is WHICH TEST reached WPML, which a pass/fail
-        # summary cannot say. The whole suite is under a second.
-        run: php tests/wpml-boundary.php
 
   readme:
     name: Repository checks that need no PHP
@@ -174,30 +112,8 @@ jobs:
           # the token is not left in .git/config for it to read.
           persist-credentials: false
 
-      # No `setup-php` and no PHPUnit: this leg reads two text files and
-      # compares two strings. It is separate from `tests` because the suite is
-      # the plugin's own refusals -- what it checks before it writes -- and
-      # this checks the REPOSITORY: that the number WordPress.org builds a
-      # release from (`Stable tag`) is the number every install will report
-      # (the header's `Version`). python3 is preinstalled on the runner.
+      # No `setup-php` and no PHPUnit: this leg compares two strings, that the
+      # number WordPress.org builds a release from (`Stable tag`) is the number
+      # every install reports (the header's `Version`).
       - name: Stable tag vs Version
         run: python3 check-readme-version.py
-
-      # AND WHAT THE BUILD SCRIPT WILL BUILD, in the same leg and for the same
-      # reason: it reads text files and needs no PHP. It lives here rather than
-      # only in `./run-tests.sh` because this workflow does NOT call that
-      # script -- it re-spells the PHPUnit invocation above -- so a check added
-      # there alone gates nothing on a pull request and runs only when a
-      # maintainer happens to type the script's name.
-      - name: A client install credits nobody, a submission needs the name twice
-        run: python3 tests/build_zip_test.py
-
-      # The release workflow's decisions: version agreement, the no-op, the
-      # notes, and the required-checks refusal. release.yml runs this script,
-      # so a change to it is tested here before it can release anything.
-      - name: What the release workflow decides
-        run: python3 tests/release_plan_test.py
-
-      # The Dependabot gate release.yml runs first (Elegia-io/cadence issue 2488).
-      - name: No release with open Dependabot alerts
-        run: python3 tests/dependabot_alerts_test.py

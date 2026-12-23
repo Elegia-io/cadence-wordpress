@@ -14,7 +14,7 @@
 # a required review, or a CODEOWNERS rule on .github/workflows/ with review
 # from code owners required, keeps such a change from being merged unread.
 #
-# THE DECISIONS ARE IN release-plan.py, tested by tests/release_plan_test.py:
+# THE DECISIONS ARE IN release-plan.py:
 # the version (plugin header, readme.txt Stable tag and CadenceRestRoute::VERSION
 # must agree, or the run refuses), what is left to release, the release notes,
 # the built readme's Stable tag, and the required checks. The workflow only

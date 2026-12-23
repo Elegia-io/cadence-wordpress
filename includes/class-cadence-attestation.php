@@ -11,9 +11,8 @@
  * THE CANONICAL FORM IS DATA, AND IT IS NOT THIS FILE. It lives in a shared
  * attestation contract, with worked vectors, because two implementations in
  * two languages cannot be shown to agree on a byte layout by each describing
- * it in prose. This class is written AGAINST those vectors -- `AttestationTest`
- * composes every one of them and diffs bytes -- and if this file and that
- * file disagree, that file is right.
+ * it in prose. This class is written AGAINST those vectors, and if this file
+ * and that file disagree, that file is right.
  *
  * WHY A SECOND DIGEST AND NOT `CadenceRevision`. They answer different
  * questions over different inputs: a revision says which text a POST holds
@@ -627,9 +626,8 @@ final class CadenceAttestation {
                 $usable[] = ['kid' => $record['kid'] ?? null, 'raw' => $raw];
             }
         }
-        // ONE BRANCH, ONE ORIGIN, two sentences: `test_the_branch_vocabulary_is_exactly_five`
-        // asserts each branch is refused from exactly one place, and it is right to --
-        // but the repair differs between a screen showing nothing and a screen showing
+        // ONE BRANCH, ONE ORIGIN, two sentences: each branch is
+        // refused from exactly one place, but the repair differs between a screen showing nothing and a screen showing
         // something that is not a key, and a refusal that said the first over the second
         // would send an operator to paste a key they can already see.
         if ($usable === []) {

@@ -67,7 +67,6 @@ into a live web root would be the most dangerous thing in this plugin, and
 .org hosting means never writing it; the per-plugin auto-update toggle also
 needs an update source WordPress can find, which for this plugin is .org. So the tree has no update-check hook and
 no `Update URI` header, which would point WordPress away from .org.
-`tests/NoUpdaterTest.php` fails the build on the usual spellings of either.
 If updates are not arriving, the answer is in the .org listing, never in new
 code here. Only a .org refusal that cannot be fixed reopens this, and a
 private update server is then built as a reviewed security change.
@@ -967,8 +966,8 @@ version. The plugin header `Version`, `readme.txt` `Stable tag` and
 `CadenceRestRoute::VERSION` must agree, or the run refuses. A push that bumps
 nothing finds its GitHub release and WordPress.org tag already there, and does
 nothing. It refuses first while the repository has an open
-Dependabot alert, and when it cannot read the alerts (`check-dependabot-alerts.py`,
-tested by `tests/dependabot_alerts_test.py`). Before releasing, it refuses unless the commit is a merged pull request
+Dependabot alert, and when it cannot read the alerts (`check-dependabot-alerts.py`).
+Before releasing, it refuses unless the commit is a merged pull request
 whose head had the same tree and passed the three required checks, run by
 GitHub Actions. A GitHub release that already exists must be published and
 tagged on the same tree, so a later push cannot finish it with other code.
@@ -980,7 +979,7 @@ trunk to `tags/X.Y.Z`. It never writes a tag that exists, and a re-run after a
 failure finishes only what is left. `assets/` is not touched. An empty tag listing
 refuses, so the first tag of a new WordPress.org plugin is committed by hand.
 
-The decisions live in `release-plan.py`, tested by `tests/release_plan_test.py`.
+The decisions live in `release-plan.py`.
 `workflow_dispatch` with `dry_run` (the default) builds everything and prints
 the `svn status` it would commit, without releasing.
 

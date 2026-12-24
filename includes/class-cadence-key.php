@@ -73,6 +73,58 @@ final class CadenceKey {
      */
     public const CAPABILITIES = ['content.publish', 'content.replace', 'translation.link', 'content.adopt'];
 
+    /**
+     * EVERY SENTENCE `issue` AND `add_verify_key` REFUSE WITH. The admin screen
+     * puts only the code in its URL and prints only a sentence from this list,
+     * so a link cannot write the screen's notices (issue 48). None carries a
+     * value from the request.
+     */
+    public const ERRORS = [
+        'no_label' =>
+            'a key needs a label, so a tenant can be told apart from another at revocation time',
+        'no_capability' =>
+            'a key granting nothing is not a key; name at least one capability',
+        'unknown_capability' =>
+            'unknown capability; this connector grants only content.publish, content.replace, '
+            . 'translation.link and content.adopt',
+        'unknown_author' =>
+            'the author must be an id of a user this site has; a post this key creates carries it '
+            . 'as its byline',
+        'empty_scope' =>
+            'the publish scope is a list of post types, or is left unset to mean any; an empty list '
+            . 'is a key whose every publish is refused',
+        'blank_type' =>
+            'each post type in the publish scope must be a non-blank string',
+        'unregistered_type' =>
+            'this site does not register one of the post types named, so a key scoped to it '
+            . 'could never publish anything; check the spelling',
+        'not_content_type' =>
+            'revision and attachment are never content this connector can publish into, replace '
+            . 'or link; a key scoped to either could never do any of the three',
+        'no_such_key' =>
+            'no connector key on this site has that id, so there is nothing to attach a public key to',
+        'bad_kid' =>
+            'the key id must be exactly 16 lowercase hex characters, as the signing side spells it; '
+            . 'an uppercase or shortened one is a different name for the same key',
+        'not_base64' =>
+            'the public key must be standard base64, exactly as the signing side prints it; this '
+            . 'value is not base64 at all and nothing was stored',
+        'wrong_length' =>
+            'an Ed25519 public key is 32 bytes and this one decodes to another length; a truncated '
+            . 'or over-long paste would refuse every publish as tampered with, so nothing was stored',
+        'key_reused' =>
+            'this public key is already attached to another connector key on this site; each '
+            . 'connector key needs its own signing key, so a body signed for one can never pass as '
+            . 'another\'s. Nothing was stored',
+        'kid_taken' =>
+            'this connector key already holds a public key under that name; remove it before '
+            . 'pasting another, so one name never means two keys',
+        'too_many_keys' =>
+            'this connector key already holds two attestation public keys, which is the most one '
+            . 'may hold; remove the retired one before pasting a third, so a rotation never leaves '
+            . 'a key live that nobody meant to keep',
+    ];
+
     /** The request header the key is presented in. */
     public const HEADER = 'X-Cadence-Key';
 
@@ -325,15 +377,14 @@ final class CadenceKey {
      */
     public static function issue(string $label, array $capabilities, $author, ?array $post_types = null) {
         if (trim($label) === '') {
-            return 'a key needs a label, so a tenant can be told apart from another at revocation time';
+            return self::ERRORS['no_label'];
         }
         if ($capabilities === []) {
-            return 'a key granting nothing is not a key; name at least one capability';
+            return self::ERRORS['no_capability'];
         }
         foreach ($capabilities as $capability) {
             if (!is_string($capability) || !in_array($capability, self::CAPABILITIES, true)) {
-                return sprintf('unknown capability; this connector grants only %s',
-                               implode(', ', self::CAPABILITIES));
+                return self::ERRORS['unknown_capability'];
             }
         }
         // THE BYLINE. Checked here and not on the screen, for the same reason
@@ -344,7 +395,7 @@ final class CadenceKey {
         // stop, written down.
         $author = self::user_id($author);
         if ($author === null) {
-            return 'the author must be an id of a user this site has; a post this key creates carries it as its byline';
+            return self::ERRORS['unknown_author'];
         }
         // THE PUBLISH SCOPE, VALIDATED HERE AND NOT AT THE PUBLISH.
         //
@@ -356,18 +407,16 @@ final class CadenceKey {
         // refused above for the same reason and by the same argument.
         if ($post_types !== null) {
             if (!array_is_list($post_types) || $post_types === []) {
-                return 'the publish scope is a list of post types, or is left unset to mean any; '
-                     . 'an empty list is a key whose every publish is refused';
+                return self::ERRORS['empty_scope'];
             }
             $scope = [];
             foreach ($post_types as $type) {
                 if (!is_string($type) || trim($type) === '') {
-                    return 'each post type in the publish scope must be a non-blank string';
+                    return self::ERRORS['blank_type'];
                 }
                 $type = trim($type);
                 if (!post_type_exists($type)) {
-                    return sprintf('this site registers no post type %s, so a key scoped to it '
-                                   . 'could never publish anything', $type);
+                    return self::ERRORS['unregistered_type'];
                 }
                 // THE SAME FAILURE, ONE STEP EARLIER: `revision` and
                 // `attachment` are refused everywhere Cadence acts on a post
@@ -378,9 +427,7 @@ final class CadenceKey {
                 // typo'd type name. Refused here, at issue time, for the
                 // same reason that one is.
                 if ($type === 'revision' || $type === 'attachment') {
-                    return sprintf('%s is never a piece of content this connector can publish into, '
-                                   . 'replace or link; a key scoped to it could never do any of the three',
-                                   $type);
+                    return self::ERRORS['not_content_type'];
                 }
                 $scope[] = $type;
             }
@@ -597,24 +644,19 @@ final class CadenceKey {
     public static function add_verify_key(string $id, string $kid, string $public) {
         $keys = self::records();
         if (!isset($keys[$id]) || !is_array($keys[$id])) {
-            return 'no connector key on this site has that id, so there is nothing to attach a public key to';
+            return self::ERRORS['no_such_key'];
         }
         $kid = trim($kid);
         if (preg_match('/\A[0-9a-f]{16}\z/', $kid) !== 1) {
-            return 'the key id must be exactly 16 lowercase hex characters, as the signing side spells it; '
-                 . 'an uppercase or shortened one is a different name for the same key';
+            return self::ERRORS['bad_kid'];
         }
         $public = trim($public);
         $raw = $public === '' ? false : base64_decode($public, true);
         if ($raw === false) {
-            return 'the public key must be standard base64, exactly as the signing side prints it; '
-                 . 'this value is not base64 at all and nothing was stored';
+            return self::ERRORS['not_base64'];
         }
         if (strlen($raw) !== SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES) {
-            return sprintf('an Ed25519 public key is %d bytes and this one decodes to %d; '
-                           . 'a truncated or over-long paste would refuse every publish as tampered with, '
-                           . 'so nothing was stored',
-                           SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES, strlen($raw));
+            return self::ERRORS['wrong_length'];
         }
         // ONE PUBLIC KEY, ONE CONNECTOR KEY. The signed bytes do not name the
         // connector key, so a public key held by two of them would let a body
@@ -625,24 +667,18 @@ final class CadenceKey {
             }
             foreach (self::verify_keys((string) $other) as $record) {
                 if (base64_decode($record['pk'], true) === $raw) {
-                    return 'this public key is already attached to another connector key on this site; '
-                         . 'each connector key needs its own signing key, so a body signed for one can '
-                         . 'never pass as another\'s. Nothing was stored';
+                    return self::ERRORS['key_reused'];
                 }
             }
         }
         $stored = self::verify_keys($id);
         foreach ($stored as $record) {
             if (($record['kid'] ?? null) === $kid) {
-                return sprintf('this connector key already holds a public key under the name %s; '
-                               . 'remove it before pasting another, so one name never means two keys', $kid);
+                return self::ERRORS['kid_taken'];
             }
         }
         if (count($stored) >= self::MAX_VERIFY_KEYS) {
-            return sprintf('this connector key already holds %d attestation public keys, which is the most '
-                           . 'one may hold; remove the retired one before pasting a third, so a rotation '
-                           . 'never leaves a key live that nobody meant to keep',
-                           self::MAX_VERIFY_KEYS);
+            return self::ERRORS['too_many_keys'];
         }
         $stored[] = ['kid' => $kid, 'pk' => $public, 'added' => time()];
         $keys[$id]['verify'] = array_values($stored);

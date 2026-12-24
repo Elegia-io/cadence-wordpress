@@ -71,6 +71,17 @@ If updates are not arriving, the answer is in the .org listing, never in new
 code here. Only a .org refusal that cannot be fixed reopens this, and a
 private update server is then built as a reviewed security change.
 
+### Deleting the plugin
+
+Deleting it from wp-admin removes what it keeps in the options table: the
+connector keys, the adoption claims, the spent-confirmation ledger and its
+short-lived notices, on every site of a network. Deactivating removes nothing.
+
+The `_cadence_*` post meta stays: it records which piece a post came from and
+which key made it, on posts that stay. A key issued after a reinstall has a new
+id, so it cannot replace, link or delete a post an earlier key made. An adopted
+post can be released with **"Release from Cadence"** and adopted again.
+
 ### Issuing a key
 
 Callers authenticate with a **connector key**, not as a WordPress user. On

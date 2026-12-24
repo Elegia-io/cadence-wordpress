@@ -581,7 +581,7 @@ final class CadenceAdoptRequest {
         // ROW 13: this key's piece on another post. See `piece_elsewhere`.
         if (self::piece_elsewhere($piece_id, $post_id, $key_id)) {
             return self::refuse('adopt_piece_taken',
-                'this piece is already on another post this key published or adopted; nothing was written');
+                'this piece is already on another post this key created or adopted; nothing was written');
         }
         // ROW 14.
         $trid = CadenceLinkRequest::current_trid($post_id, $element_type);

@@ -49,7 +49,7 @@ final class CadenceLanguageDeclaration {
             || !is_bool($declared['multilingual'])) {
             return self::no('bad_request',
                 'declared.multilingual must be present and a boolean; this connector does not '
-                . 'infer it from the site, because an inferred "no" publishes one language and calls it success');
+                . 'infer it from the site, because an inferred "no" delivers one language and calls it success');
         }
         $languages = $declared['languages'] ?? null;
         if (!is_array($languages) || !array_is_list($languages) || $languages === []) {
@@ -86,7 +86,7 @@ final class CadenceLanguageDeclaration {
             return self::no('capability_mismatch',
                 'the request declares this site monolingual; this site implements the WPML '
                 . 'translation-group hooks. Either the record has not caught up with the site, or a '
-                . 'multilingual site is being published to as if it had one language');
+                . 'multilingual site is being written to as if it had one language');
         }
 
         if (!$declared['multilingual']) {

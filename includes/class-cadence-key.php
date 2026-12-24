@@ -91,15 +91,15 @@ final class CadenceKey {
             'the author must be an id of a user this site has; a post this key creates carries it '
             . 'as its byline',
         'empty_scope' =>
-            'the publish scope is a list of post types, or is left unset to mean any; an empty list '
-            . 'is a key whose every publish is refused',
+            'the post-type scope is a list of post types, or is left unset to mean any; an empty list '
+            . 'is a key that can create nothing',
         'blank_type' =>
-            'each post type in the publish scope must be a non-blank string',
+            'each post type in the post-type scope must be a non-blank string',
         'unregistered_type' =>
             'this site does not register one of the post types named, so a key scoped to it '
-            . 'could never publish anything; check the spelling',
+            . 'could never create anything; check the spelling',
         'not_content_type' =>
-            'revision and attachment are never content this connector can publish into, replace '
+            'revision and attachment are never content this connector can create, replace '
             . 'or link; a key scoped to either could never do any of the three',
         'no_such_key' =>
             'no connector key on this site has that id, so there is nothing to attach a public key to',
@@ -111,7 +111,7 @@ final class CadenceKey {
             . 'value is not base64 at all and nothing was stored',
         'wrong_length' =>
             'an Ed25519 public key is 32 bytes and this one decodes to another length; a truncated '
-            . 'or over-long paste would refuse every publish as tampered with, so nothing was stored',
+            . 'or over-long paste would refuse every signed request as tampered with, so nothing was stored',
         'key_reused' =>
             'this public key is already attached to another connector key on this site; each '
             . 'connector key needs its own signing key, so a body signed for one can never pass as '

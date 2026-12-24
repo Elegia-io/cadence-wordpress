@@ -575,7 +575,7 @@ final class CadenceAttestation {
         if ($presented === null || trim($presented) === '') {
             if ($exempt && in_array($route, self::NO_EXEMPTION, true)) {
                 return self::refuse('exempt_refused',
-                    'this route takes no exemption: this key carries the unsigned-publish exemption, '
+                    'this route takes no exemption: this key carries the unsigned-request exemption, '
                     . 'and a request here must be signed all the same; nothing was read or written');
             }
             // THE EXEMPTION LAPSES. A migration affordance left on is an
@@ -583,7 +583,7 @@ final class CadenceAttestation {
             // own branch, so the operator knows to sign or set it again.
             if ($exempt && time() >= $flag['expires_at']) {
                 return self::refuse('exempt_expired',
-                    'this key\'s unsigned-publish exemption expired; sign the request, or set the '
+                    'this key\'s unsigned-request exemption expired; sign the request, or set the '
                     . 'exemption again; nothing was read, written or recorded');
             }
             if ($exempt) {
@@ -591,7 +591,7 @@ final class CadenceAttestation {
             }
             return self::refuse('absent',
                 'this request carried no ' . self::HEADER . ' header at all, and this key does not '
-                . 'carry the unsigned-publish exemption; nothing was read, written or recorded');
+                . 'carry the unsigned-request exemption; nothing was read, written or recorded');
         }
 
         $parsed = self::parse($presented);

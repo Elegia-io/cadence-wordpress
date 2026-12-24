@@ -98,8 +98,8 @@ final class CadenceReslugRequest {
         // post's type.
         if ($post_types !== null && !in_array(get_post_type($post_id), $post_types, true)) {
             return self::refuse('existing_post_type_out_of_scope', sprintf(
-                'the piece %s is on a post of a type this key does not publish into; '
-                . 'this key publishes into %s, and nothing was written',
+                'the piece %s is on a post of a type this key does not create in; '
+                . 'this key creates in %s, and nothing was written',
                 $fields['piece_id'], implode(', ', $post_types)));
         }
         if ($fields['overwrite_adopted'] !== true) {

@@ -6,7 +6,8 @@ This plugin is how those articles reach your site: Cadence sends each finished
 piece to WordPress as a draft for you to review and publish, and links its
 language versions as WPML translations so nobody has to do it by hand.
 
-The plugin publishes a piece, replaces a piece it published, and links the
+The plugin creates a piece as a draft or pending post, replaces a piece it
+created, and links the
 language variants of a piece into a single WPML translation group.
 
 ## Why it exists
@@ -31,9 +32,9 @@ This plugin exposes an endpoint that writes that relationship through WPML's own
   plugin checks that WPML's translation hooks are present, so an older WPML is
   not refused, but it is outside the supported range. Monolingual sites run the same plugin with no WPML;
   there is no second build, and which one a site is must be **declared** in
-  the request rather than detected here. The publishing and replacing
+  the request rather than detected here. The creating and replacing
   endpoints do not need WPML. Where WPML is active, they refuse while its
-  *Translate Everything Automatically* mode is on: switch it off to publish.
+  *Translate Everything Automatically* mode is on: switch it off first.
 
 ## Installing
 
@@ -87,7 +88,7 @@ post can be released with **"Release from Cadence"** and adopted again.
 Callers authenticate with a **connector key**, not as a WordPress user. On
 **Settings → Cadence Connector**, give the key a label naming the tenant it is
 for, tick the capabilities it needs, choose the **byline** its posts will carry,
-name the **post types** it may publish into, and press *Issue*. The key is shown once and never again; the site stores only a
+name the **post types** it may create posts in, and press *Issue*. The key is shown once and never again; the site stores only a
 SHA-256 of it. Present it as a header:
 
 ```
@@ -97,7 +98,7 @@ X-Cadence-Key: <the key>
 ### Signing what you send
 
 A connector key is a bearer credential: it says a caller is *entitled* to
-publish here, not that *this body* is the one that caller composed. Anything
+write here, not that *this body* is the one that caller composed. Anything
 that ever reads one (a proxy, a log, a mirror) can edit the text inside a
 request. So every route also verifies an Ed25519 signature over the bytes of
 the request:
@@ -111,7 +112,7 @@ route signs: for `/content` that is `piece_id`, `language`, `post_type`,
 `status`, `title`, `content`, `site` and `issued_at`, in that order; for
 `/content/replace`, `piece_id`, `post_id`, `revision`, `title` and `content`,
 then the confirmation fields. The route's own path is inside it, so a signature
-captured off a publish cannot verify a rewrite.
+captured off a create cannot verify a rewrite.
 
 `/translation-group` signs `trid`, `create_group`, `piece_id`, then every
 member of the group, then `site` and `issued_at`: the source first, then the
@@ -158,7 +159,7 @@ Every reply says what happened, under `attestation`: `verified` (with
 no `attestation` field at all is a connector older than this, which is a
 different fact from `exempt` and should not be folded into it.
 
-**Migrating a live site** without an outage: tick *Allow unsigned publishes from
+**Migrating a live site** without an outage: tick *Allow unsigned requests from
 this key*. That exempts an **absent** header and nothing else: a request that
 carries a header which does not verify is still refused, on an exempt key
 exactly as on any other. Absence is a site that has not been upgraded yet; a bad
@@ -177,14 +178,14 @@ Four capabilities exist, and a key carries only the ones it was issued for:
 | Capability | Opens | May act on |
 |---|---|---|
 | `content.publish` | `POST /content`, `POST /content/delete` | the post types named on the key; to delete: a draft **this key** created through `/content` |
-| `content.replace` | `POST /content/replace` | the posts **this key** published, and the ones that predate the stamp, in the post types named on the key, carrying the `piece_id` named |
-| `translation.link` | `POST /translation-group` | the posts **this key** published, and the ones that predate the stamp, in the post types named on the key |
+| `content.replace` | `POST /content/replace` | the posts **this key** created, and the ones that predate the stamp, in the post types named on the key, carrying the `piece_id` named |
+| `translation.link` | `POST /translation-group` | the posts **this key** created, and the ones that predate the stamp, in the post types named on the key |
 | `content.adopt` | `POST /adopt`, `POST /adopt/preview`, `POST /adopt/release`, `POST /adopt/release/preview` | to adopt: a post this connector did not create, in a post type named on the key; to release: a post **this key** adopted |
 
 `content.publish` and `content.replace` are separate on purpose: a key that may
 create must not silently also be able to overwrite. A pipeline that both
-publishes and revises holds both, ticked on the same key; a pipeline that only
-ever publishes cannot rewrite anything, even its own posts, without this being
+creates and revises holds both, ticked on the same key; a pipeline that only
+ever creates cannot rewrite anything, even its own posts, without this being
 granted separately.
 
 **A route writes only what its signed request names.** `/content/reslug` writes
@@ -210,31 +211,31 @@ covers anything else. A post outside it is refused with `post_out_of_scope` and 
 `403`. `content.replace` adds a stricter comparison on top: the stored
 identifier must *be* the `piece_id` the request names.
 
-**And of those, only the posts the asking key itself published.** "Cadence made
+**And of those, only the posts the asking key itself created.** "Cadence made
 this" and "you made this" are the same question on a site holding one connector
 key and different questions on a site holding two: a client with two brands on
 one WordPress, or an agency site serving two tenants. So `/content` stamps the
 creating key's **public id** beside the identifier, in the same call, and a link
-request naming a post another key published is refused with `post_out_of_scope`
+request naming a post another key created is refused with `post_out_of_scope`
 and a `403`: *the same refusal, word for word, as a post this connector never
-published at all*. The id and never the secret: the site stores only a SHA-256 of
+created at all*. The id and never the secret: the site stores only a SHA-256 of
 that, and a meta row travels in every database dump.
 
 The linking route answers the two as **one** question deliberately. Answered
 apart they are a provenance oracle: a key holding `translation.link` could walk
 post ids and sort every one of them into "another tenant's Cadence post" and
-"everything else", one `403` at a time, and *which of two tenants published a
+"everything else", one `403` at a time, and *which of two tenants created a
 given post* is the fact per-key scope exists to protect. The walk cost only a
 leaked connector key while that route verified no attestation; it verifies one
 now, and the merge stays: a signature narrows *who can ask*, and a site
-carrying the unsigned-publish exemption asks with none. The price is
-paid by the legitimate caller: the code no longer says whether to republish the
-piece through `/content` or to present the key that owns it. What it keeps is
+carrying the unsigned-request exemption asks with none. The price is
+paid by the legitimate caller: the code no longer says whether to send the
+piece again through `/content` or to present the key that owns it. What it keeps is
 the id it sent and the fact that this credential does not reach it; the rest is
 on the site, for someone entitled to look.
 
 One widening is left open on purpose. A post carrying **no** key stamp is
-reachable by any key that reaches it at all, because every piece published
+reachable by any key that reaches it at all, because every piece created
 before the stamp existed carries none and refusing those would break every link
 over content already live. That set never grows.
 
@@ -249,7 +250,7 @@ compared and before the row is touched. It is one code and one sentence that
 names no id, as on the reading and linking routes: separate answers would sort
 any post id into "absent" and "someone else's" for any holder of the key.
 
-**A post published before this version carries no key stamp, and stays reachable
+**A post created before this version carries no key stamp, and stays reachable
 by any key that reaches it**, on both routes. That is deliberate, and it is what makes the change
 safe to install over content that is already live: refusing every piece already
 on a client's site would break every link over work the pipeline has already
@@ -259,10 +260,10 @@ post created from here on carries a stamp.
 **`content.publish` is scoped by the post types named on the key.** Creating
 cannot be scoped by an identifier the post does not have yet, so this is the one
 scope an operator declares rather than the plugin deriving it: type the post
-types the tenant's pipeline publishes into, comma-separated, when the key is
+types the tenant's pipeline creates posts in, comma-separated, when the key is
 issued. They are checked against the site *then*: a key naming a type this site
 does not register is refused on the screen, where somebody can fix the typo,
-rather than 403-ing every publish afterwards. A request for a type the key does
+rather than 403-ing every request afterwards. A request for a type the key does
 not name is refused with `post_type_out_of_scope` and a `403`, and that refusal
 says nothing about whether the site registers the type: a key is told what this
 site has only for the types it already names.
@@ -270,7 +271,7 @@ site has only for the types it already names.
 **The same list scopes `content.replace`.** It is the one narrowing available
 over the posts that predate the key stamp, where "did *you* make this" admits
 everything: a key that names `post` does not rewrite a `page` this connector
-published before it recorded which key made it. It also makes a narrowing
+created before it recorded which key made it. It also makes a narrowing
 effective over the pieces a key already has: `/content` refuses to hand out
 the id and the revision of such a piece, but a caller that recorded the pair
 before the scope changed keeps it, so withholding it is a disclosure control
@@ -279,9 +280,9 @@ with `existing_post_type_out_of_scope` and a `403`, the same code and the same
 fix (re-issue the key wider) as the repeat on `/content`. It is asked only after
 the key is shown to own the piece, so it never answers about another post.
 
-**Leave the field blank and the key publishes into any registered type**, which
+**Leave the field blank and the key creates posts in any registered type**, which
 is what every key issued before this version does: they carry no post types at
-all, and go on publishing exactly as they did. The key list marks those rows
+all, and go on working exactly as they did. The key list marks those rows
 *any type: re-issue to scope*. A key is worth what its widest grant is worth, so
 scope it when you issue it.
 
@@ -293,7 +294,7 @@ which is a post no author filter finds and a byline themes print empty or fatal
 on.
 
 A key issued by an earlier version of this plugin carries no byline and goes on
-publishing exactly as it did, with no author. The key list marks those rows
+creating posts exactly as it did, with no author. The key list marks those rows
 *none: re-issue to set one*; re-issuing is the only way to give one a byline,
 since the old key's secret cannot be recovered to edit in place.
 
@@ -351,7 +352,7 @@ There are three, and they do not overlap: one puts content on the site, one
 replaces what it put there, and one says which pieces of content are
 translations of each other.
 
-### Publishing content
+### Creating drafts
 
 ```
 POST /wp-json/cadence/v1/content
@@ -411,8 +412,7 @@ cannot serve there is nothing to place, and the request is refused with
 **`piece_id` is what makes a retry safe.** An HTTP pipeline retries, and a
 request that timed out *after* WordPress committed the insert is
 indistinguishable, to the caller, from one that never ran. Retried without an
-identifier, it puts the same article on the site twice, published and visible to
-visitors. So the identifier decides: one already on a post is answered with that
+identifier, it puts the same article on the site twice. So the identifier decides: one already on a post is answered with that
 post, and nothing is created.
 
 **And the identifier is the calling key's own.** `piece_id` is a name the
@@ -420,7 +420,7 @@ caller chose, so two tenants on one WordPress may pick the same string and mean
 two different pieces. The lookup is scoped to the key that is asking: a key
 never finds another key's post, and each tenant's identifiers are its own. Posts
 this connector made *before* it recorded which key made them are found by any
-key, which is what keeps a client's existing pieces from being published a
+key, which is what keeps a client's existing pieces from being created a
 second time.
 
 | Status | | |
@@ -428,7 +428,7 @@ second time.
 | `201` | created | `created: true`, with `post_id` and `revision` |
 | `200` | it already existed | `created: false`, same `post_id`, and the post's current `revision` when the caller may edit that post |
 | `400` | the body is wrong, or names a post type this site does not register | `bad_request` |
-| `403` | the request was signed for another site (`publish_wrong_site`) or too long ago (`publish_expired`), the status is not `draft` or `pending` (`status_not_allowed`), the key does not reach this post type (`post_type_out_of_scope`), or already has this piece in a type it may not publish into (`existing_post_type_out_of_scope`) | nothing was created |
+| `403` | the request was signed for another site (`publish_wrong_site`) or too long ago (`publish_expired`), the status is not `draft` or `pending` (`status_not_allowed`), the key does not reach this post type (`post_type_out_of_scope`), or already has this piece in a type it may not create in (`existing_post_type_out_of_scope`) | nothing was created |
 | `409` | the site disagrees: the declaration, or this piece's own language (`capability_mismatch`, `unsupported_language`) | nothing was created |
 
 A successful answer reports **what the call did**, not merely that a row
@@ -461,7 +461,7 @@ appeared:
 creation from an idempotent repeat, which `placed` cannot say.
 
 A repeat under an identifier that is already used is not an update. A different
-body under the same identifier means the caller believes it is publishing
+body under the same identifier means the caller believes it is sending
 something new; the live article is not this plugin's to overwrite on that belief.
 Trashed posts still answer for their identifier, so a piece somebody deleted is
 not resurrected by the next run of the pipeline. While WPML's *Translate
@@ -494,7 +494,7 @@ POST /wp-json/cadence/v1/content/replace
 
 Requires a key carrying `content.replace`. `content.publish` alone does not
 open this route: a key that may create must not silently also be able to
-overwrite. And it reaches only the posts that key itself published, plus the
+overwrite. And it reaches only the posts that key itself created, plus the
 ones that predate the key stamp, within the post types named on the key: whose
 post it is is asked before which post it is, and before the row is touched.
 
@@ -581,7 +581,7 @@ Moves to the trash one post that is still a `draft`, that `/content` created
 (not one adopted), for the key that created it. Authorised on
 `content.publish`, signed over `piece_id`, `post_id`, `site` and `issued_at`
 in that order (`issued_at` within 300 seconds of the site's clock), and never
-reached by the unsigned-publish exemption. The creation record holds the
+reached by the unsigned-request exemption. The creation record holds the
 post's own id, so a post that copied it from another (a duplication or import
 plugin) is refused, as is a post created before this version.
 
@@ -620,7 +620,7 @@ decided ahead of it is whether the plan can be rendered into bytes at all: a
 `create_group` that is not a JSON boolean, or a `post_id` that is a string, is
 `bad_plan`, which reads nothing about the site.
 
-**Every post the plan names must be one this connector published.** The
+**Every post the plan names must be one this connector created.** The
 capability answers for the route; this answers for the posts, and it is checked
 before the plan's own group logic is interpreted, so a caller that may not touch
 a post does not learn that post's translation group from a `group_disagreement`
@@ -629,7 +629,7 @@ every member, and a partly-written group has one member in it.
 
 **And every post must be in a post type the key names**, refused with
 `link_post_type_out_of_scope` and a `403`. A key narrowed to `post` no longer
-links a `page`, the same way it no longer publishes or replaces one: the scope
+links a `page`, the same way it no longer creates or replaces one: the scope
 is one scope and not three. It is its own code and not
 `existing_post_type_out_of_scope`: that one is asked of a *piece* named by
 identifier on the two routes that write text and ends *nothing was written*,
@@ -695,7 +695,7 @@ connector never made.
 Adoption brings a post this connector did not create, such as one written by
 hand, into one key's scope, so `/translation-group`
 can make it the source of a translation group the same way it would a post
-this connector published. **It writes three meta rows and nothing else**:
+this connector created. **It writes three meta rows and nothing else**:
 the post's title, text, status and translation group are untouched.
 
 **Preview, then confirm.** `/adopt/preview` and `/adopt/release/preview`
@@ -775,7 +775,7 @@ authority that issued the keys in the first place.
 refuses to touch a post's title or text, whether this connector delivered it
 or it was adopted, unless the body also carries `overwrite_adopted: true`,
 `site` and `issued_at`, all three or none, signed in the same attestation as
-the rest of the body. The route takes no unsigned-publish exemption: a key
+the rest of the body. The route takes no unsigned-request exemption: a key
 carrying it is refused with no header all the same. The
 confirmation must name this site, be no more than 300 seconds old, and not
 already have been spent by an earlier rewrite: each confirmed rewrite
@@ -894,7 +894,7 @@ the reason is prose and changes freely.
 | `delete_failed` | 500 | WordPress did not move the draft to the trash |
 | `attestation_unverified` | 403 | nothing on this site can show the body came from the tenant who holds the signing key. Each branch is a different repair under this one code and the `reason` names which: `absent` (no header, and this key is not exempt), `malformed` (a header that is not the shape a signed request produces), `unknown_kid` (a rotation half-done), `no_public_key` (nobody pasted one), `mismatch` (the body was changed after it was signed, or the sender and the site are on either side of connector 0.19.0, which signs `site` and `issued_at` on `/content` and `/translation-group`: upgrade the older side), and on the routes that take no exemption `exempt_refused`; `exempt_expired` is an absent header on a key whose exemption has lapsed. **Nothing was written**, and the site was not read |
 | `bad_replacement` | 400 | the replacement body is not the shape it claims |
-| `identifier_mismatch` | 409 | that post is a different piece this key published |
+| `identifier_mismatch` | 409 | that post is a different piece this key created |
 | `revision_mismatch` | 409 | the post holds text the replacement does not name |
 | `update_failed` | 500 | WordPress refused the update, or returned no id |
 | `no_row_lock` | 503 | the site would not open a transaction, so the text could not be checked and written as one act |
@@ -923,7 +923,7 @@ the reason is prose and changes freely.
 | `adopt_post_out_of_scope` | 403 | the post is not one this key may adopt: absent, of a type this key may not adopt, in a state that cannot be adopted or password-protected, one of this site's own pages (front page, posts page, privacy policy), or carrying another key's rows. One fixed sentence names no id, so a key cannot tell these apart; the operator checks the post in wp-admin. Nothing was written |
 | `post_already_identified` | 409 | the post carries this key's own piece identity under another piece, so it cannot be adopted again; or, on release, the post this key adopted carries another key's stamp or another piece |
 | `adopt_repeat` | 409 | the post is already adopted under this piece by this key; nothing was written again |
-| `adopt_piece_taken` | 409 | this piece is already on another post this key published or adopted (or one that predates the per-key stamp); nothing was written. A piece id is the key's own name for its piece, as on `/content`: the same id on another key's post is not this key's piece and does not refuse |
+| `adopt_piece_taken` | 409 | this piece is already on another post this key created or adopted (or one that predates the per-key stamp); nothing was written. A piece id is the key's own name for its piece, as on `/content`: the same id on another key's post is not this key's piece and does not refuse |
 | `adopt_busy` | 409 | another adoption holds this post or piece right now; nothing was written |
 | `not_adopted` | 409 | the post is absent or was not adopted by the presenting key, told apart by nothing the caller can read (from wp-admin: not adopted at all, and an absent post is `post_missing`), so there is nothing to release |
 | `adopt_failed` | 500 | the adoption or release record could not be written, or removed, in full |

@@ -105,14 +105,14 @@ final class CadenceDeleteRequest {
         // Not here, not a connector piece, or another key's: one code, one sentence.
         if (!CadenceReplaceRequest::admits($post_id, $post_types, $key_id)) {
             return ['ok' => false, 'code' => 'post_out_of_scope', 'reason' =>
-                    'the post_id does not name a post this key published or adopted; nothing was deleted'];
+                    'the post_id does not name a post this key created or adopted; nothing was deleted'];
         }
         // THIS KEY'S STAMP, EXACTLY: no null-identity path here. A post that
         // lost or never got its key stamp is no key's to delete.
         if (!is_string($key_id) || trim($key_id) === ''
                 || get_post_meta($post_id, CadenceContentRequest::KEY_META, true) !== $key_id) {
             return ['ok' => false, 'code' => 'post_out_of_scope', 'reason' =>
-                    'the post_id does not name a post this key published or adopted; nothing was deleted'];
+                    'the post_id does not name a post this key created or adopted; nothing was deleted'];
         }
         if (get_post_meta($post_id, CadenceContentRequest::META, true) !== $fields['piece_id']) {
             return self::refuse('identifier_mismatch', sprintf(
@@ -120,7 +120,7 @@ final class CadenceDeleteRequest {
         }
         if ($post_types !== null && !in_array(get_post_type($post_id), $post_types, true)) {
             return self::refuse('existing_post_type_out_of_scope', sprintf(
-                'post %d is of a type this key does not publish into; this key publishes into %s, '
+                'post %d is of a type this key does not create in; this key creates in %s, '
                 . 'and nothing was deleted', $post_id, implode(', ', $post_types)));
         }
         // THE CREATION RECORD, which only `/content`'s insert writes. An adopted

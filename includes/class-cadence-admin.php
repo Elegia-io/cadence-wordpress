@@ -325,7 +325,7 @@ final class CadenceAdmin {
             }
             echo '<div class="notice notice-warning"><p>'
                 . 'Key <strong>' . esc_html((string) $warn_record['label']) . '</strong> '
-                . '(<code>' . esc_html($warn_id) . '</code>) publishes WITHOUT a signature: '
+                . '(<code>' . esc_html($warn_id) . '</code>) sends requests WITHOUT a signature: '
                 . 'a request that carries no attestation header is accepted. '
                 . 'Set ' . esc_html(date_i18n('Y-m-d H:i', $flag['set_at']))
                 . ($flag['by_user'] !== null
@@ -339,7 +339,7 @@ final class CadenceAdmin {
                 . '. A request that carries a BAD signature is still refused.'
                 . '</p></div>';
         }
-        echo '<table class="widefat"><thead><tr><th>Label</th><th>Id</th><th>Grants</th><th>Publishes in</th><th>Byline</th><th>Attestation</th><th>State</th><th></th></tr></thead><tbody>';
+        echo '<table class="widefat"><thead><tr><th>Label</th><th>Id</th><th>Grants</th><th>Creates in</th><th>Byline</th><th>Attestation</th><th>State</th><th></th></tr></thead><tbody>';
         foreach (CadenceKey::all() as $id => $record) {
             // Same all-digit-id cast as above.
             $id = (string) $id;
@@ -392,7 +392,7 @@ final class CadenceAdmin {
         // custom type a tenant's pipeline publishes into. What a checkbox list
         // buys -- no typos -- `CadenceKey::issue` buys instead by asking the
         // site, at the one moment a human is here to read the answer.
-        echo '<p><label>Publishes in <input name="post_types" placeholder="post, page">'
+        echo '<p><label>Creates in <input name="post_types" placeholder="post, page">'
             . '</label><br><em>Comma-separated post types. Leave blank for any type '
             . 'this site registers.</em></p>';
         foreach (CadenceKey::CAPABILITIES as $capability) {
@@ -414,7 +414,7 @@ final class CadenceAdmin {
         if ($keys === []) {
             // NOT BLANK, because blank reads as "fine". A key with no public
             // key refuses every signed publish it is ever presented for.
-            return '<em>none: every signed publish is refused</em>';
+            return '<em>none: every signed request is refused</em>';
         }
         $out = [];
         foreach ($keys as $record) {
@@ -469,7 +469,7 @@ final class CadenceAdmin {
             // the three that did not.
             if (CadenceKey::unsigned_ok($id) === null) {
                 self::form(['do' => 'unsigned_on', 'id' => $id],
-                           'Allow unsigned publishes from this key');
+                           'Allow unsigned requests from this key');
             } else {
                 self::form(['do' => 'unsigned_off', 'id' => $id],
                            'Require a signature from this key');

@@ -47,7 +47,9 @@
  * the read here (and is seen, and refuses this) or blocks until this commits
  * and then lands ON TOP of the rewrite. Either way the hand edit survives; the
  * case it does not cover is a site whose `wp_posts` is MyISAM, where the
- * transaction is accepted and does nothing.
+ * transaction is accepted and does nothing. Nor does the spent record survive a
+ * database restore: restoring a backup taken within the last 300 seconds drops
+ * `_cadence_rewrite_spent` rows, so a captured confirmation could land once more.
  *
  * @package cadence-connector
  * @license GPL-2.0-or-later
@@ -103,7 +105,12 @@ final class CadenceReplaceRequest {
      */
     public const KIND_META = '_cadence_rewrite_kind';
 
-    /** The three fields every confirmed rewrite carries, all or none. */
+    /**
+     * The three fields every confirmed rewrite carries, all or none.
+     * `overwrite_adopted` confirms EVERY rewrite, of a post this connector
+     * delivered as well as an adopted one; the name is kept because it is the
+     * wire contract.
+     */
     public const CONFIRMATION = ['overwrite_adopted', 'site', 'issued_at'];
 
     /**
@@ -385,13 +392,11 @@ final class CadenceReplaceRequest {
             // older confirmation. The meta cache is dropped first for the
             // reason the post cache is dropped above; the read that follows is
             // the transaction's first consistent read, taken after the lock.
-            if ($spent !== null) {
-                wp_cache_delete($fields['post_id'], 'post_meta');
-                if (in_array($spent, (array) get_post_meta($fields['post_id'], self::SPENT_META, false), true)) {
-                    return self::release($wpdb, $fields['post_id'], ['ok' => false, 'code' => 'confirmation_spent',
-                        'reason' => sprintf('this confirmation already rewrote post %d; a new rewrite '
-                            . 'needs a new confirmation, and nothing was written', $fields['post_id'])]);
-                }
+            wp_cache_delete($fields['post_id'], 'post_meta');
+            if (in_array($spent, (array) get_post_meta($fields['post_id'], self::SPENT_META, false), true)) {
+                return self::release($wpdb, $fields['post_id'], ['ok' => false, 'code' => 'confirmation_spent',
+                    'reason' => sprintf('this confirmation already rewrote post %d; a new rewrite '
+                        . 'needs a new confirmation, and nothing was written', $fields['post_id'])]);
             }
 
             // AND THE TEXT HAS TO BE THE TEXT THE CALLER SAW. Read from the
@@ -437,7 +442,7 @@ final class CadenceReplaceRequest {
      *
      * @param array{piece_id: string, post_id: int, revision: string, title: string, content: string} $fields
      */
-    private static function write(object $wpdb, array $fields, array $attested, ?string $spent,
+    private static function write(object $wpdb, array $fields, array $attested, string $spent,
                                   object $row): array {
         // ONLY THE COLUMNS THE REQUEST SENT ARE WRITTEN (issue 45). Core's
         // `wp_update_post` merges the stored row and passes all of it through
@@ -542,8 +547,8 @@ final class CadenceReplaceRequest {
         // kind row with no spent row, which reads as nothing; the other order
         // would leave a spent row with no kind, which reads as `text`.
         $kind = $fields['confirmation_kind'] ?? 'text';
-        if ($spent !== null && (!self::record_kind($id, $spent, $kind)
-                || add_post_meta($id, self::SPENT_META, $spent) === false)) {
+        if (!self::record_kind($id, $spent, $kind)
+                || add_post_meta($id, self::SPENT_META, $spent) === false) {
             return self::release($wpdb, $fields['post_id'], ['ok' => false, 'code' => 'update_failed',
                 'reason' => 'the confirmation could not be recorded as spent, so the rewrite was not kept']);
         }
@@ -560,7 +565,7 @@ final class CadenceReplaceRequest {
              // would be a second chance to disagree with the first.
              'attestation' => $attested['attestation']]
             + (isset($attested['kid']) ? ['attestation_kid' => $attested['kid']] : [])
-            + ($spent !== null ? ['confirmation_kind' => $kind] : []),
+            + ['confirmation_kind' => $kind],
             CadenceRevision::answer($id)
         );
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- transaction control has no WordPress API, and must not be cached.
@@ -577,6 +582,10 @@ final class CadenceReplaceRequest {
      * An absent confirmation names which post it was: `post_adopted` for a
      * post a person wrote, `rewrite_unconfirmed` for one this connector
      * delivered, so the refusal states the branch that fired.
+     *
+     * ASKED BEFORE `identifier_mismatch`: a wrong `piece_id` sent without a
+     * confirmation answers `post_adopted` or `rewrite_unconfirmed`. Only on a
+     * post the key already owns, so nothing new is disclosed.
      *
      * @return array{spent: string}|array{ok: false, code: string, reason: string}
      */

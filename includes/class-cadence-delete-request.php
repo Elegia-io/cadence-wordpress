@@ -157,7 +157,7 @@ final class CadenceDeleteRequest {
             if ($outside !== []) {
                 return self::refuse('delete_grouped', sprintf(
                     'post %d has translations (%s); trashing it could trash them too, so nothing was deleted',
-                    $post_id, implode(', ', $outside)));
+                    $post_id, CadenceReadRequest::name_posts($outside, $post_types, $key_id)));
             }
         }
 

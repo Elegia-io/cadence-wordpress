@@ -49,7 +49,20 @@ final class LinkRequestTest extends TestCase {
         $this->ours(1, 2);
         $r = $this->link($this->plan(), null);
         $this->assertFalse($r['ok']);
-        $this->assertStringContainsString('9', $r['reason']);
+        $this->assertSame('group_disagreement', $r['code']);
+        $this->assertStringNotContainsString('9', $r['reason']);
         $this->assertSame([], WpStub::$writes);
+    }
+
+    // CLIENT SEPARATION: a refusal must not name a post the key cannot read.
+    public function test_a_refusal_counts_and_never_names_a_post_the_key_cannot_read(): void {
+        WpStub::add_post(1, 'page', 'en', 9);
+        WpStub::add_post(2, 'page', 'de', null);
+        WpStub::add_post(777, 'page', 'fr', 9);   // another tenant's, or a human's
+        $this->ours(1, 2);
+        $r = $this->link($this->plan(['create_group' => true, 'trid' => null]), null);
+        $this->assertSame('already_grouped', $r['code']);
+        $this->assertStringNotContainsString('777', $r['reason']);
+        $this->assertStringContainsString('1 post this key cannot read', $r['reason']);
     }
 }

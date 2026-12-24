@@ -43,12 +43,12 @@ final class CadenceReslugRequest {
     public const REFUSAL_CODES = [
         'bad_reslug',
         CadenceAttestation::CODE,
+        'confirmation_wrong_site',
+        'confirmation_expired',
         'post_out_of_scope',
         'identifier_mismatch',
         'existing_post_type_out_of_scope',
         'post_adopted',
-        'confirmation_wrong_site',
-        'confirmation_expired',
         'confirmation_spent',
         'slug_mismatch',
         'no_row_lock',
@@ -82,6 +82,16 @@ final class CadenceReslugRequest {
                     'reason' => 'this route takes no exemption; nothing was written'];
         }
         $post_id = $fields['post_id'];
+        if ($fields['site'] !== CadenceAttestation::site()) {
+            return self::refuse('confirmation_wrong_site',
+                'the confirmation was signed for another site; nothing was written');
+        }
+        $at = CadenceAdoptRequest::issued_at($fields['issued_at']);
+        if ($at === null || abs(time() - $at) > CadenceAdoptRequest::WINDOW) {
+            return self::refuse('confirmation_expired', sprintf(
+                'the confirmation is more than %d seconds from this site\'s clock; nothing was written',
+                CadenceAdoptRequest::WINDOW));
+        }
         // ONE CODE AND ONE SENTENCE for a post that is not there, not a
         // connector piece, or another key's:
         // the same gate `/content/replace` asks. Only the refusals below it,
@@ -106,16 +116,6 @@ final class CadenceReslugRequest {
             return self::refuse('post_adopted', sprintf(
                 'changing the slug of post %d needs the client\'s confirmation, and this one says no; '
                 . 'nothing was written', $post_id));
-        }
-        if ($fields['site'] !== CadenceAttestation::site()) {
-            return self::refuse('confirmation_wrong_site',
-                'the confirmation was signed for another site; nothing was written');
-        }
-        $at = CadenceAdoptRequest::issued_at($fields['issued_at']);
-        if ($at === null || abs(time() - $at) > CadenceAdoptRequest::WINDOW) {
-            return self::refuse('confirmation_expired', sprintf(
-                'the confirmation is more than %d seconds from this site\'s clock; nothing was written',
-                CadenceAdoptRequest::WINDOW));
         }
         $spent = hash('sha256', CadenceAttestation::material('/content/reslug', $signable));
 

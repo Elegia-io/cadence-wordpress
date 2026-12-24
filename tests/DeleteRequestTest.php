@@ -55,6 +55,17 @@ final class DeleteRequestTest extends TestCase {
         $this->assertSame($status, WpStub::$posts[self::ID]['post_status']);
     }
 
+    /** HARM: a delete already served before the update is served again after it. */
+    public function test_a_request_spent_under_the_earlier_row_name_stays_spent(): void {
+        $body = $this->body();
+        $call = static fn (string $method, ...$args) =>
+            (new ReflectionMethod(CadenceAttestation::class, $method))->invoke(null, ...$args);
+        $material = $call('material', '/content/delete', CadenceAttest::fields('/content/delete', $body));
+        WpStub::$options[CadenceAttestation::SPENT_PREFIX . bin2hex($call('digest', $material))]
+            = (string) (time() + 300);
+        $this->assertRefused(CadenceAttestation::SPENT_CODE, $this->delete($body));
+    }
+
     public function test_a_post_the_connector_never_touched_is_refused(): void {
         WpStub::$meta[self::ID] = [];
         $this->assertRefused('post_out_of_scope', $this->delete($this->body()));

@@ -538,6 +538,9 @@ final class WpdbStub {
             WpStub::$options[$m[1]] = $m[2];
             return 1;
         }
+        if (preg_match("/\\ASELECT 1 FROM `wp_options` WHERE `option_name` = '([^']*)'\\z/", $sql, $m) === 1) {
+            return array_key_exists($m[1], WpStub::$options) ? 1 : 0;
+        }
         // THE SPENT LEDGER'S PRUNE: every `cadence_spent_` row whose expiry
         // is below the bound, and no other option.
         if (preg_match("/\\ADELETE FROM `wp_options` WHERE `option_name` LIKE 'cadence\\\\\\\\_spent\\\\\\\\_%' "
@@ -1007,6 +1010,10 @@ function get_post_type_object(string $type): ?object {
     ]];
 }
 
+function post_type_supports(string $type, string $feature): bool {
+    return post_type_exists($type);
+}
+
 function post_type_exists(string $type): bool {
     return in_array($type, WpStub::$post_types, true);
 }
@@ -1082,7 +1089,7 @@ function wp_update_post(array $postarr, bool $wp_error = false) {
     // A SLUG ANOTHER POST HOLDS IS SUFFIXED, as core's `wp_unique_post_slug`
     // does: the caller asked for one slug and the row stores another.
     if (isset($postarr['post_name'])) {
-        $postarr['post_name'] = wp_unique_post_slug($postarr['post_name'], $id, '', '', 0);
+        $postarr['post_name'] = wp_slash(wp_unique_post_slug(wp_unslash($postarr['post_name']), $id, '', '', 0));
     }
     if (!isset(WpStub::$posts[$id])) {
         return $id;
@@ -1402,7 +1409,10 @@ function wp_safe_redirect(string $location, int $status = 302): void {
 }
 
 function wp_unslash($value) {
-    return is_array($value) ? array_map('wp_unslash', $value) : $value;
+    if (is_array($value)) {
+        return array_map('wp_unslash', $value);
+    }
+    return is_string($value) ? stripslashes($value) : $value;
 }
 
 function sanitize_text_field($str): string {

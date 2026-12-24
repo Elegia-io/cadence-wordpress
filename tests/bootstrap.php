@@ -538,6 +538,9 @@ final class WpdbStub {
             WpStub::$options[$m[1]] = $m[2];
             return 1;
         }
+        if (preg_match("/\\ASELECT 1 FROM `wp_options` WHERE `option_name` = '([^']*)'\\z/", $sql, $m) === 1) {
+            return array_key_exists($m[1], WpStub::$options) ? 1 : 0;
+        }
         // THE SPENT LEDGER'S PRUNE: every `cadence_spent_` row whose expiry
         // is below the bound, and no other option.
         if (preg_match("/\\ADELETE FROM `wp_options` WHERE `option_name` LIKE 'cadence\\\\\\\\_spent\\\\\\\\_%' "

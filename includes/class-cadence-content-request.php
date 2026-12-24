@@ -326,6 +326,13 @@ final class CadenceContentRequest {
                     . 'this key creates in %s, and nothing was created or changed',
                     $fields['piece_id'], implode(', ', $post_types))];
             }
+            // AND IS A TYPE THIS PLUGIN MAY ACT ON AT ALL: a key with no list
+            // reaches no further on a repeat than it does when creating.
+            if (!CadenceKey::is_content_type((string) get_post_type($existing), $post_types)) {
+                return ['ok' => false, 'code' => 'existing_post_type_out_of_scope', 'reason' => sprintf(
+                    'the piece %s is already on a post of a type this plugin does not publish into; '
+                    . 'nothing was created or changed', $fields['piece_id'])];
+            }
             // NEITHER A SECOND POST NOR A REWRITE OF THE FIRST. The identifier
             // means "this piece"; a body that differs under it means the caller
             // believes it is publishing something new, and the live article is

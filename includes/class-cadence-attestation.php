@@ -710,9 +710,16 @@ final class CadenceAttestation {
         $wpdb->query($wpdb->prepare(
             "DELETE FROM `{$wpdb->options}` WHERE `option_name` LIKE %s AND CAST(`option_value` AS UNSIGNED) < %d",
             addcslashes(self::SPENT_PREFIX, '_%\\') . '%', $now - CadenceAdoptRequest::WINDOW));
+        // THE NAME A ROW TOOK BEFORE THE KEY ID WAS PART OF IT: a request spent
+        // just before the plugin was updated stays spent for its window.
         $claimed = $wpdb->query($wpdb->prepare(
-            "INSERT IGNORE INTO `{$wpdb->options}` (`option_name`, `option_value`, `autoload`) VALUES (%s, %s, 'no')",
-            $name, (string) ($at + CadenceAdoptRequest::WINDOW)));
+            "SELECT 1 FROM `{$wpdb->options}` WHERE `option_name` = %s",
+            self::SPENT_PREFIX . bin2hex(self::digest(self::material($route, $fields)))));
+        if ($claimed !== false) {
+            $claimed = (int) $claimed > 0 ? 0 : $wpdb->query($wpdb->prepare(
+                "INSERT IGNORE INTO `{$wpdb->options}` (`option_name`, `option_value`, `autoload`) VALUES (%s, %s, 'no')",
+                $name, (string) ($at + CadenceAdoptRequest::WINDOW)));
+        }
         if ($claimed === false) {
             return ['ok' => false, 'code' => 'spend_failed', 'reason' =>
                     'this site could not record the request as used, so it was not served; nothing was '

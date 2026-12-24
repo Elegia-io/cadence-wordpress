@@ -96,6 +96,19 @@ final class ContentRequestTest extends TestCase {
         $this->assertSame([], $r['report']['placed']);
     }
 
+    /** HARM: a key with no type list is handed a post of a type it may not act on. */
+    public function test_a_repeat_never_answers_with_a_post_of_a_type_without_public_pages(): void {
+        $id = $this->publish($this->body())['post_id'];
+        WpStub::$post_types[] = 'secret';
+        WpStub::$non_viewable_types[] = 'secret';
+        WpStub::$posts[$id]['post_type'] = 'secret';
+
+        $r = $this->publish($this->body(['title' => 'Again']));
+        $this->assertSame('existing_post_type_out_of_scope', $r['code'] ?? null, $r['reason'] ?? '');
+        $this->assertArrayNotHasKey('post_id', $r);
+        $this->assertArrayNotHasKey('revision', $r);
+    }
+
     /** HARM: a later publish or replace acts on another language's post. */
     public function test_a_repeat_never_answers_with_another_languages_post(): void {
         $en = $this->publish($this->body())['post_id'];

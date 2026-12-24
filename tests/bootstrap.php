@@ -481,6 +481,9 @@ final class WpStub {
  */
 final class WpdbStub {
 
+    /** What `SHOW TABLE STATUS` answers as the posts table's engine. */
+    public string $engine = 'InnoDB';
+
     /** The posts table's name, as WordPress exposes it. */
     public string $posts = 'wp_posts';
 
@@ -656,6 +659,9 @@ final class WpdbStub {
     /** The row, or null -- for a row that is not there and for a failed read alike. */
     public function get_row(string $sql): ?object {
         $this->log[] = $sql;
+        if (str_starts_with($sql, 'SHOW TABLE STATUS LIKE ')) {
+            return (object) ['Engine' => $this->engine];
+        }
         if (!preg_match('/WHERE ID = (\d+)/', $sql, $m)) {
             return null;
         }

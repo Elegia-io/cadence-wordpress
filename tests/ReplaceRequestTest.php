@@ -121,6 +121,16 @@ final class ReplaceRequestTest extends TestCase {
         $this->assertStringContainsString('adopted', $r['reason']);
     }
 
+    /** HARM: a translation nobody read goes live, published between the check and the write. */
+    public function test_a_retranslate_is_refused_where_the_row_cannot_be_locked(): void {
+        $p = $this->publish(['status' => 'draft']);
+        $body = $this->body($p, ['confirmation_kind' => 'retranslate']);
+        $GLOBALS['wpdb']->engine = 'MyISAM';
+        $this->assert_refused_unwritten('retranslate_not_transactional', 503, $this->replace($body), $p['post_id']);
+        $GLOBALS['wpdb']->engine = 'InnoDB';
+        $this->assertTrue($this->replace($body)['ok']);
+    }
+
     public function test_the_same_verified_confirmation_twice_is_spent(): void {
         $p = $this->adopted();
         $body = $this->body($p, self::confirmation());

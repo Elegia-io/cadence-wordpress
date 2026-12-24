@@ -313,6 +313,7 @@ final class CadenceRestRoute {
         'link_expired'               => 403,
         'https_required'             => 403,
         'retranslate_live'           => 403,
+        'retranslate_not_transactional' => 503,
         'post_type_out_of_scope'     => 403,
         'existing_post_type_out_of_scope' => 403,
         'link_post_type_out_of_scope' => 403,

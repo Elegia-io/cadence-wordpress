@@ -283,6 +283,12 @@ with `existing_post_type_out_of_scope` and a `403`, the same code and the same
 fix (re-issue the key wider) as the repeat on `/content`. It is asked only after
 the key is shown to own the piece, so it never answers about another post.
 
+**A post type a key works on must be viewable and support `title` and
+`editor`.** This is checked when the key is issued and again at every use, so
+keys issued earlier are held to it too: a key naming a non-public custom type,
+or one with no editor (some headless and page-builder types), is refused for
+that type. `attachment` and `revision` are always refused.
+
 **Leave the field blank and the key creates posts in any registered type**, which
 is what every key issued before this version does: they carry no post types at
 all, and go on working exactly as they did. The key list marks those rows
@@ -546,7 +552,7 @@ something a human took down is the same destruction one field across.
 | `400` | the body is wrong | `bad_replacement`; re-sending cannot help |
 | `403` | the key does not reach this post (`post_out_of_scope`: absent, not this connector's, or another key's, told apart by nothing in the reply), or this key's own piece sits in a type it does not name (`existing_post_type_out_of_scope`) | nothing was written; re-reading cannot help |
 | `409` | the site disagrees | nothing was written; re-read and try again |
-| `503` | the site would not open a transaction | nothing was attempted |
+| `503` | the site would not open a transaction, or (`retranslate` only) its posts table is not InnoDB | nothing was attempted |
 
 **The check and the write are one act.** A check that merely runs earlier in the
 same request is not a guard against a second writer: the edit that matters is
@@ -563,7 +569,7 @@ then lands on top of the rewrite. Either way the hand edit survives.
 
 Two limits worth stating rather than claiming away. On a site whose `wp_posts`
 is MyISAM the transaction is accepted and does nothing, and this is back to a
-check followed by a write. And the identifier is matched before the row is
+check followed by a write. A `retranslate` is refused on such a site (below). And the identifier is matched before the row is
 held, from post meta rather than from the locked row, because the identifier is
 not what a rewrite destroys: the title and the content are, and those are what
 the lock covers.
@@ -813,6 +819,14 @@ locked row before anything is written. Confirmed `text` is unchanged.
 `/content/read` answers the post's `post_status`, so a caller can tell a live
 post from a draft before it asks.
 
+**A retranslate needs an InnoDB posts table.** Without a row lock a post could be
+published between the status check and the write, so where the posts table uses
+another engine, or the database does not name one, a `retranslate` is refused
+with `retranslate_not_transactional` and nothing is written. The `reason` explains
+why and how to fix it: back up the database, check the backup restores, then
+convert the table to InnoDB, ideally by the site's developers or hosting
+provider. Confirmed `text` is not affected.
+
 **The record is visible in wp-admin.** A post that has taken at least one
 confirmed rewrite shows a read-only "Confirmed rewrites" box on its edit
 screen, in both editors and on every post type, to users who can edit that
@@ -922,6 +936,7 @@ the reason is prose and changes freely.
 | `link_expired` | 403 | a `/translation-group` plan whose `issued_at` is more than 300 seconds from the site's clock; nothing was linked |
 | `https_required` | 403 | the request did not arrive over HTTPS (see *Signing what you send* for a TLS-terminating proxy); nothing was read or written |
 | `retranslate_live` | 403 | the confirmation is a `retranslate` the client never saw, and the post is not a draft or pending; nothing was written |
+| `retranslate_not_transactional` | 503 | the confirmation is a `retranslate` and the posts table is not InnoDB, or its engine cannot be read; nothing was written |
 | `wpml_translate_everything_on` | 409 | WPML on this site is set to *Translate Everything Automatically*, so it would machine-translate the piece by itself. Switch the mode off in WPML; nothing was written (`/content` and `/content/replace`) |
 | `wpml_translate_everything_unknown` | 409 | WPML is active and would not say whether *Translate Everything Automatically* is on: the setting cannot be read, or WPML answered something that is not yes or no. Nothing was written (`/content` and `/content/replace`) |
 | `bad_adoption` | 400 | the adopt or its preview body is not the shape it claims |

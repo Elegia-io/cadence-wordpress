@@ -96,6 +96,17 @@ final class ContentRequestTest extends TestCase {
         $this->assertSame([], $r['report']['placed']);
     }
 
+    /** HARM: a retried publish puts the same article on the site twice. */
+    public function test_a_retry_with_a_backslash_in_its_piece_id_creates_nothing(): void {
+        $over = ['piece_id' => 'piece\\1'];
+        $id = $this->publish($this->body($over))['post_id'];
+
+        $r = $this->publish($this->body($over + ['title' => 'Again']));
+        $this->assertFalse($r['created'] ?? null, $r['reason'] ?? '');
+        $this->assertSame($id, $r['post_id']);
+        $this->assertCount(1, WpStub::$inserted);
+    }
+
     /** HARM: a key with no type list is handed a post of a type it may not act on. */
     public function test_a_repeat_never_answers_with_a_post_of_a_type_without_public_pages(): void {
         $id = $this->publish($this->body())['post_id'];

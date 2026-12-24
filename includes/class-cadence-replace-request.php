@@ -47,7 +47,8 @@
  * the read here (and is seen, and refuses this) or blocks until this commits
  * and then lands ON TOP of the rewrite. Either way the hand edit survives; the
  * case it does not cover is a site whose `wp_posts` is MyISAM, where the
- * transaction is accepted and does nothing. Nor does the spent record survive a
+ * transaction is accepted and does nothing, so a `retranslate` is refused there
+ * (`retranslate_not_transactional`). Nor does the spent record survive a
  * database restore: restoring a backup taken within the last 300 seconds drops
  * `_cadence_rewrite_spent` rows, so a captured confirmation could land once more.
  *
@@ -84,6 +85,7 @@ final class CadenceReplaceRequest {
         'confirmation_expired',
         'confirmation_spent',
         'retranslate_live',
+        'retranslate_not_transactional',
         CadenceWpmlMode::ON,
         CadenceWpmlMode::UNKNOWN,
     ];
@@ -307,6 +309,17 @@ final class CadenceReplaceRequest {
             return $mode;
         }
 
+        // AND NO RETRANSLATE WHERE THE ROW CANNOT BE HELD. The lock below is
+        // what keeps a publish from landing between the status check and the
+        // write; a table without transactions accepts it and does nothing. A
+        // text confirmation keeps the narrower gap the file header states.
+        if (($fields['confirmation_kind'] ?? 'text') === 'retranslate') {
+            $unsafe = self::not_transactional();
+            if ($unsafe !== null) {
+                return $unsafe;
+            }
+        }
+
         // FROM HERE THE ROW IS HELD. Everything above is decided from copies
         // -- the cache, the meta table -- and none of it is what a rewrite
         // overwrites; the title and the content are, and those are read below
@@ -424,6 +437,33 @@ final class CadenceReplaceRequest {
             CadenceReslugRequest::forget($fields['post_id']);
             throw $e;
         }
+    }
+
+    /**
+     * The refusal of a retranslate on a posts table that is not InnoDB, or
+     * null. A table whose engine the database will not name is refused too.
+     * The reason is read by the site's owner, so it is translatable, unlike
+     * the reasons only a pipeline's operator reads.
+     */
+    private static function not_transactional(): ?array {
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- WordPress has no API for a table's engine, and a cached answer would outlive the repair.
+        $status = $wpdb->get_row($wpdb->prepare('SHOW TABLE STATUS LIKE %s', $wpdb->esc_like($wpdb->posts)));
+        $engine = (string) ($status->Engine ?? '');
+        if (strcasecmp($engine, 'InnoDB') === 0) {
+            return null;
+        }
+        $why = $engine === ''
+            /* translators: %s: the name of the database table that holds posts. */
+            ? sprintf(__('The new translation was not saved, and nothing on your site was changed. Your database did not say which storage engine the table that holds your posts (%s) uses, so this site cannot be sure it can lock a post while updating it. Without that lock, a post published at that very moment could show your visitors a translation nobody has read.', 'cadence-connector'),
+                $wpdb->posts)
+            /* translators: 1: the name of the database table that holds posts, 2: the name of its storage engine, for example MyISAM. */
+            : sprintf(__('The new translation was not saved, and nothing on your site was changed. The database table that holds your posts (%1$s) uses the %2$s storage engine, which cannot lock a post while it is being updated. Without that lock, a post published at that very moment could show your visitors a translation nobody has read.', 'cadence-connector'),
+                $wpdb->posts, $engine);
+        /* translators: %s: the name of the database table that holds posts. */
+        $fix = sprintf(__('To fix this, move the table to the InnoDB storage engine. First make a full backup of the database and check that it can be restored. Then, at a quiet time, run this database command: ALTER TABLE `%s` ENGINE=InnoDB; and ask for the new translation again. Warning: this changes your database, and a mistake can lose content or take your site offline. We strongly recommend leaving it to your developers or your hosting provider.', 'cadence-connector'),
+            $wpdb->posts);
+        return ['ok' => false, 'code' => 'retranslate_not_transactional', 'reason' => $why . ' ' . $fix];
     }
 
     /**

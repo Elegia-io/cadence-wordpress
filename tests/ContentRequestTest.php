@@ -88,6 +88,12 @@ final class ContentRequestTest extends TestCase {
         $GLOBALS['pll_held'] = false;
         $r = $this->publish($this->body(['title' => 'Again'] + $one('it')));
         $this->assertSame('language_disagreement', $r['code'] ?? null, $r['reason'] ?? '');
+
+        // A type Polylang does not translate holds no language: the retry is answered.
+        $GLOBALS['pll_translated'] = false;
+        $r = $this->publish($this->body(['title' => 'And again'] + $one('it')));
+        $this->assertFalse($r['created'] ?? null, $r['reason'] ?? '');
+        $this->assertSame([], $r['report']['placed']);
     }
 
     /** HARM: a later publish or replace acts on another language's post. */
@@ -108,5 +114,12 @@ final class ContentRequestTest extends TestCase {
         $this->assertSame(409, CadenceRestRoute::respond($r)['status']);
         $this->assertArrayNotHasKey('post_id', $r);
         $this->assertCount(1, WpStub::$inserted, 'a second post was created');
+
+        // Unless WPML does not translate the type: then there is no language to disagree on.
+        WpStub::$posts[$de]['language'] = null;
+        WpStub::$wpml_untranslated_types = ['post'];
+        $r = $this->publish($this->body(['title' => 'Untranslated']));
+        $this->assertSame($de, $r['post_id'] ?? null, $r['reason'] ?? '');
+        $this->assertSame([], $r['report']['placed']);
     }
 }

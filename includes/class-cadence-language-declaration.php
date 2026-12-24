@@ -195,6 +195,18 @@ final class CadenceLanguageDeclaration {
     }
 
     /**
+     * Whether WPML or Polylang SAYS it does not translate this post type. No
+     * answer (WPML's filter handing back the null default) is not a "no".
+     */
+    public static function untranslated(string $post_type, bool $multilingual): bool {
+        if ($multilingual) {
+            // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WPML's own hook, which cannot carry this plugin's prefix.
+            return apply_filters('wpml_is_translated_post_type', null, $post_type) === false;
+        }
+        return self::polylang() && pll_is_translated_post_type($post_type) === false;
+    }
+
+    /**
      * On a Polylang site, only the default language may be placed. A site that
      * names no default is refused too.
      *

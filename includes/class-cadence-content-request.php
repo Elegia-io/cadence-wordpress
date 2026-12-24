@@ -278,11 +278,19 @@ final class CadenceContentRequest {
         $mine = self::find_by_external_id($fields['piece_id'], $key_id);
         // AND ONLY IN THE ASKED LANGUAGE. A translation or a clone can carry a
         // copy of the identifier, so the first match may be another language's
-        // post (cadence-wordpress#65).
+        // post (cadence-wordpress#65). Failing that, a post of a type that is
+        // not translated at all, which has no language to differ in.
         $existing = null;
+        $held = [];
         foreach ($mine as $id) {
             if (self::placed($id, 'post_' . get_post_type($id), $fields['language'], $multilingual, false)
                     === [$fields['language']]) {
+                [$existing, $held] = [$id, [$fields['language']]];
+                break;
+            }
+        }
+        foreach ($existing === null ? $mine : [] as $id) {
+            if (CadenceLanguageDeclaration::untranslated((string) get_post_type($id), $multilingual)) {
                 $existing = $id;
                 break;
             }
@@ -325,11 +333,11 @@ final class CadenceContentRequest {
             // NOTHING IS WRITTEN. This post already exists, and
             // `CadenceLanguageDeclaration::record` would hand it a new trid,
             // which WPML documents as dropping every translation relation the
-            // post has -- including ones a human made by hand. The site has
-            // already said above that it holds the asked language.
+            // post has -- including ones a human made by hand. `$held` is what
+            // the site said above: empty for an untranslated type.
             $answer = ['ok' => true, 'created' => false, 'post_id' => $existing,
                        'report' => self::report($fields, $existing, $unsupported,
-                           [$fields['language']])]
+                           $held)]
                       + self::attested($attested);
             // WITH THE REVISION THE POST ACTUALLY HOLDS, which is how a caller
             // whose body no longer matches the site finds that out -- and how

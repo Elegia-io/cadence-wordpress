@@ -96,6 +96,8 @@ final class WpStub {
      * back is the caller's own default.
      */
     public static bool $wpml_declines = false;
+    /** Post types WPML reports as not translatable. */
+    public static array $wpml_untranslated_types = [];
 
     /**
      * WHAT `WPML\Setup\Option::shouldTranslateEverything()` ANSWERS: WPML's
@@ -383,6 +385,7 @@ final class WpStub {
         self::$wpml_write_lands_as = [];
         self::$next_trid = 900;
         self::$wpml_declines = false;
+        self::$wpml_untranslated_types = [];
         self::$wpml_translate_everything = false;
         self::$wpml_translate_everything_throws = false;
         (new ReflectionProperty(CadenceWpmlMode::class, 'option_class'))->setValue(null, null);
@@ -815,6 +818,9 @@ function apply_filters(string $hook, $value, ...$args) {
     // code that reads the answer without asking whether anyone answered.
     if (!WpStub::$wpml_reads || WpStub::$wpml_declines) {
         return $value;
+    }
+    if ($hook === 'wpml_is_translated_post_type') {
+        return !in_array($args[0] ?? null, WpStub::$wpml_untranslated_types, true);
     }
     if ($hook === 'wpml_active_languages') {
         // WPML's own map: language code => details. A site whose hooks are

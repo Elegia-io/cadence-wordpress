@@ -420,9 +420,9 @@ post, and nothing is created.
 
 **A repeat is answered only with a post in the asked language.** A translation or
 a cloned post can carry a copy of the identifier. On a site with WPML or Polylang,
-a post the site does not hold as the request's `language`, including one it holds
-no language for (such as a post type that is not translated), is never the answer.
-When no other post matches, the request is refused with `language_disagreement`
+the answer is a post the site holds as the request's `language`, or one of a post
+type WPML or Polylang reports as not translated. A post of a translated type that
+holds another language, or none, is never the answer. When no post qualifies, the request is refused with `language_disagreement`
 (409) and nothing is created or changed.
 
 **And the identifier is the calling key's own.** `piece_id` is a name the

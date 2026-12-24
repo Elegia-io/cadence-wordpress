@@ -136,9 +136,6 @@ final class WpStub {
     /** When set, run once after `wp_update_post` writes, as a `save_post` hook: fn(int $post_id). */
     public static $on_save_post = null;
 
-    /** @var list<array{int, string, string}> each `wp_check_for_changed_slugs`: id, before, after */
-    public static array $changed_slugs = [];
-
     /**
      * When true, `get_post` answers null for every id. Not "the post is gone":
      * the post is there and this process could not read it. It exists so that
@@ -398,7 +395,6 @@ final class WpStub {
         self::$update_returns_zero = false;
         self::$save_pre = null;
         self::$on_save_post = null;
-        self::$changed_slugs = [];
         WpHooks::$filters['wp_insert_post_data'] = [];
         self::$post_read_fails = false;
         self::$row_override = [];
@@ -1504,11 +1500,6 @@ function wp_unique_post_slug(string $slug, int $post_id, string $status, string 
         $out = $slug . '-' . $n;
     }
     return $out;
-}
-
-/** Core's `wp_check_for_changed_slugs`, recorded: it is what keeps the old address redirecting. */
-function wp_check_for_changed_slugs(int $post_id, WP_Post $post, WP_Post $post_before): void {
-    WpStub::$changed_slugs[] = [$post_id, $post_before->post_name, $post->post_name];
 }
 
 /** Whether this request arrived over HTTPS: `WpStub::$ssl`, true unless a test says otherwise. */

@@ -179,7 +179,9 @@ granted separately.
 **A route writes only what its signed request names.** `/content/reslug` writes
 the slug alone (WordPress's `sanitize_title` and unique-slug rules still apply,
 and the old slug still redirects); it does not save the post again, so no save
-filter rewrites the text and the modified time does not move. A slug that
+filter rewrites the text, no revision is made and the modified time does not
+move. WordPress's `post_updated` action fires, so SEO and redirect plugins
+learn the new address; `save_post` does not. A slug that
 sanitizes to nothing is refused with `bad_reslug`. `/content/replace` writes the
 title, the content and, when sent, the excerpt; every other field keeps the
 bytes it had, and a replace during which something else changed one of them is

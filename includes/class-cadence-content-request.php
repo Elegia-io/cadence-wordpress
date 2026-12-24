@@ -89,7 +89,8 @@ final class CadenceContentRequest {
                                  'existing_post_type_out_of_scope', 'insert_failed',
                                  CadenceAttestation::CODE, 'publish_wrong_site', 'publish_expired',
                                  CadenceAttestation::SPENT_CODE, 'spend_failed',
-                                 CadenceWpmlMode::ON, CadenceWpmlMode::UNKNOWN];
+                                 CadenceWpmlMode::ON, CadenceWpmlMode::UNKNOWN,
+                                 CadenceLanguageDeclaration::POLYLANG_REFUSAL];
 
     /**
      * @param array    $body       the JSON body, already decoded
@@ -248,6 +249,13 @@ final class CadenceContentRequest {
         $languages = CadenceLanguageDeclaration::verify($body['declared'] ?? null, $fields['language']);
         if ($languages['ok'] !== true) {
             return ['ok' => false, 'code' => $languages['code'], 'reason' => $languages['reason']];
+        }
+        // NOR ON A POLYLANG SITE IN ANY LANGUAGE BUT ITS DEFAULT, which is
+        // where Polylang would file the post whatever this request says.
+        $polylang = $languages['multilingual'] ? null
+            : CadenceLanguageDeclaration::polylang_refusal($fields['language']);
+        if ($polylang !== null) {
+            return $polylang;
         }
         // AND NOT WHILE WPML WOULD TRANSLATE THE PIECE BY ITSELF. Before the
         // repeat lookup and before any write; after the declaration, which has
@@ -434,7 +442,7 @@ final class CadenceContentRequest {
         // reason anywhere in the reply.
         $not_recorded = !in_array($fields['language'], $placed, true)
             ? [[$fields['language'], sprintf(
-                'this piece was created but WPML does not hold it as %s, so it is not readable '
+                'this piece was created but the site does not hold it as %s, so it is not readable '
                 . 'as that language on this site', $fields['language'])]]
             : [];
         return [
@@ -471,6 +479,9 @@ final class CadenceContentRequest {
      */
     private static function placed(int $post_id, string $element_type, string $language,
                                    bool $multilingual, bool $record): array {
+        if (!$multilingual && CadenceLanguageDeclaration::polylang()) {
+            return pll_get_post_language($post_id) === $language ? [$language] : [];
+        }
         if (!$multilingual) {
             return [$language];
         }

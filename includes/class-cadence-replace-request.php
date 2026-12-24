@@ -330,7 +330,7 @@ final class CadenceReplaceRequest {
             // replaces, and a caller that wanted a post to exist has an
             // endpoint for that.
             if ($row === null) {
-                return self::release($wpdb, self::out_of_scope());
+                return self::release($wpdb, $fields['post_id'], self::out_of_scope());
             }
 
             // AND THE CACHE IS DROPPED THE MOMENT THE ROW IS LOCKED. The read
@@ -369,7 +369,7 @@ final class CadenceReplaceRequest {
             // published since the read at the top of `run` is refused too.
             if (($fields['confirmation_kind'] ?? 'text') === 'retranslate'
                     && !in_array((string) $row->post_status, self::RETRANSLATE_STATUSES, true)) {
-                return self::release($wpdb, ['ok' => false, 'code' => 'retranslate_live',
+                return self::release($wpdb, $fields['post_id'], ['ok' => false, 'code' => 'retranslate_live',
                     'reason' => sprintf('post %d is %s on this site, and a retranslate nobody saw '
                         . 'replaces only a draft or a pending post; nothing was written',
                         $fields['post_id'], (string) $row->post_status)]);
@@ -388,7 +388,7 @@ final class CadenceReplaceRequest {
             if ($spent !== null) {
                 wp_cache_delete($fields['post_id'], 'post_meta');
                 if (in_array($spent, (array) get_post_meta($fields['post_id'], self::SPENT_META, false), true)) {
-                    return self::release($wpdb, ['ok' => false, 'code' => 'confirmation_spent',
+                    return self::release($wpdb, $fields['post_id'], ['ok' => false, 'code' => 'confirmation_spent',
                         'reason' => sprintf('this confirmation already rewrote post %d; a new rewrite '
                             . 'needs a new confirmation, and nothing was written', $fields['post_id'])]);
                 }
@@ -401,7 +401,7 @@ final class CadenceReplaceRequest {
             // cache would be checked against text this site may no longer hold.
             $actual = CadenceRevision::of((string) $row->post_title, (string) $row->post_content);
             if ($actual !== $fields['revision']) {
-                return self::release($wpdb, ['ok' => false, 'code' => 'revision_mismatch',
+                return self::release($wpdb, $fields['post_id'], ['ok' => false, 'code' => 'revision_mismatch',
                     'reason' => sprintf(
                         'post %d holds revision %s on this site, but this replacement is for %s; refusing to overwrite text the caller has not seen',
                         $fields['post_id'], $actual, $fields['revision'])]);
@@ -416,14 +416,19 @@ final class CadenceReplaceRequest {
             // refusal this code cannot honestly describe.
             // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- transaction control has no WordPress API, and must not be cached.
             $wpdb->query('ROLLBACK');
+            CadenceReslugRequest::forget($fields['post_id']);
             throw $e;
         }
     }
 
-    /** Roll the held row back and hand the refusal on unchanged. */
-    private static function release(object $wpdb, array $refusal): array {
+    /**
+     * Roll the held row back, drop what was cached from it, and hand the
+     * refusal on unchanged: a read after the write cached text never kept.
+     */
+    private static function release(object $wpdb, int $post_id, array $refusal): array {
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- transaction control has no WordPress API, and must not be cached.
         $wpdb->query('ROLLBACK');
+        CadenceReslugRequest::forget($post_id);
         return $refusal;
     }
 
@@ -483,11 +488,11 @@ final class CadenceReplaceRequest {
         // insert path. Read as an id, `0` is falsy, which is what "no post"
         // looks like everywhere else.
         if (is_wp_error($id)) {
-            return self::release($wpdb, ['ok' => false, 'code' => 'update_failed',
+            return self::release($wpdb, $fields['post_id'], ['ok' => false, 'code' => 'update_failed',
                 'reason' => 'WordPress refused the update: ' . $id->get_error_message()]);
         }
         if (!is_int($id) || $id < 1) {
-            return self::release($wpdb, ['ok' => false, 'code' => 'update_failed',
+            return self::release($wpdb, $fields['post_id'], ['ok' => false, 'code' => 'update_failed',
                 'reason' => 'WordPress returned no post id and no error']);
         }
 
@@ -499,7 +504,7 @@ final class CadenceReplaceRequest {
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- the row as this transaction wrote it; a cached read could not show it.
         $after = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$wpdb->posts} WHERE ID = %d", $id));
         if ($after === null) {
-            return self::release($wpdb, ['ok' => false, 'code' => 'update_failed',
+            return self::release($wpdb, $fields['post_id'], ['ok' => false, 'code' => 'update_failed',
                 'reason' => 'the post could not be read back after the rewrite, so the rewrite was not kept']);
         }
         $moved = [];
@@ -510,7 +515,7 @@ final class CadenceReplaceRequest {
             }
         }
         if ($moved !== []) {
-            return self::release($wpdb, ['ok' => false, 'code' => 'update_failed',
+            return self::release($wpdb, $fields['post_id'], ['ok' => false, 'code' => 'update_failed',
                 'reason' => sprintf('saving the rewrite also changed %s, which this request did not send; '
                     . 'the rewrite was not kept', implode(', ', $moved))]);
         }
@@ -528,7 +533,7 @@ final class CadenceReplaceRequest {
             update_post_meta($id, $meta, wp_slash($fields[$name]));
             wp_cache_delete($id, 'post_meta');
             if (get_post_meta($id, $meta, true) !== $fields[$name]) {
-                return self::release($wpdb, ['ok' => false, 'code' => 'update_failed',
+                return self::release($wpdb, $fields['post_id'], ['ok' => false, 'code' => 'update_failed',
                     'reason' => sprintf('%s could not be stored, so the rewrite was not kept', $name)]);
             }
         }
@@ -539,7 +544,7 @@ final class CadenceReplaceRequest {
         $kind = $fields['confirmation_kind'] ?? 'text';
         if ($spent !== null && (!self::record_kind($id, $spent, $kind)
                 || add_post_meta($id, self::SPENT_META, $spent) === false)) {
-            return self::release($wpdb, ['ok' => false, 'code' => 'update_failed',
+            return self::release($wpdb, $fields['post_id'], ['ok' => false, 'code' => 'update_failed',
                 'reason' => 'the confirmation could not be recorded as spent, so the rewrite was not kept']);
         }
 
@@ -560,6 +565,9 @@ final class CadenceReplaceRequest {
         );
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- transaction control has no WordPress API, and must not be cached.
         $wpdb->query('COMMIT');
+        // Again after the commit: a request running meanwhile can have cached
+        // the old row.
+        CadenceReslugRequest::forget($id);
         return $answer;
     }
 

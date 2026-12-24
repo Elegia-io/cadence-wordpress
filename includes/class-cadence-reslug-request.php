@@ -189,7 +189,7 @@ final class CadenceReslugRequest {
         return $refusal;
     }
 
-    private static function forget(int $post_id): void {
+    public static function forget(int $post_id): void {
         clean_post_cache($post_id);
         wp_cache_delete($post_id, 'posts');
         wp_cache_delete($post_id, 'post_meta');

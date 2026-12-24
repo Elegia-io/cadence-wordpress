@@ -204,29 +204,37 @@ final class CadenceAdoptRequest {
             return self::refuse('adopt_failed', sprintf(
                 'this site would not open a transaction for post %d; nothing was written', $post_id));
         }
-        $record = wp_json_encode([
-            'at'           => gmdate('Y-m-d\TH:i:s\Z'),
-            'key'          => $key_id,
-            'kid'          => $kid,
-            'prior_status' => $checked['post']->post_status,
-            'prior_trid'   => $checked['trid'],
-        ]);
-        $rows = [self::ADOPTED_META => $record, CadenceContentRequest::KEY_META => $key_id,
-                 CadenceContentRequest::META => $piece_id];
-        $written = [];
-        foreach ($rows as $meta => $value) {
-            if (!is_string($value) || add_post_meta($post_id, $meta, wp_slash($value), true) === false) {
-                break;
+        // A meta hook that throws must not leave the transaction open, nor the
+        // uncommitted rows cached.
+        try {
+            $record = wp_json_encode([
+                'at'           => gmdate('Y-m-d\TH:i:s\Z'),
+                'key'          => $key_id,
+                'kid'          => $kid,
+                'prior_status' => $checked['post']->post_status,
+                'prior_trid'   => $checked['trid'],
+            ]);
+            $rows = [self::ADOPTED_META => $record, CadenceContentRequest::KEY_META => $key_id,
+                     CadenceContentRequest::META => $piece_id];
+            $written = [];
+            foreach ($rows as $meta => $value) {
+                if (!is_string($value) || add_post_meta($post_id, $meta, wp_slash($value), true) === false) {
+                    break;
+                }
+                $written[] = $meta;
             }
-            $written[] = $meta;
-        }
-        $landed = count($written) === count($rows);
-        wp_cache_delete($post_id, 'post_meta');
-        foreach ($rows as $meta => $value) {
-            $landed = $landed && get_post_meta($post_id, $meta, true) === $value;
-        }
-        if ($landed && $wpdb->query('COMMIT') !== false) {
-            return null;
+            $landed = count($written) === count($rows);
+            wp_cache_delete($post_id, 'post_meta');
+            foreach ($rows as $meta => $value) {
+                $landed = $landed && get_post_meta($post_id, $meta, true) === $value;
+            }
+            if ($landed && $wpdb->query('COMMIT') !== false) {
+                return null;
+            }
+        } catch (Throwable $e) {
+            $wpdb->query('ROLLBACK');
+            wp_cache_delete($post_id, 'post_meta');
+            throw $e;
         }
 
         // UNDO, newest row first, and stop at the first delete that fails so

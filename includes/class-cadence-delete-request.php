@@ -170,12 +170,12 @@ final class CadenceDeleteRequest {
             $row = $wpdb->get_row($wpdb->prepare(
                 "SELECT post_status FROM {$wpdb->posts} WHERE ID = %d FOR UPDATE", $post_id));
             if ($row === null) {
-                return self::release($wpdb, self::refuse('delete_failed', sprintf(
+                return self::release($wpdb, $post_id, self::refuse('delete_failed', sprintf(
                     'post %d could not be read under the row lock; nothing was deleted', $post_id)));
             }
             $status = (string) $row->post_status;
             if ($status !== 'draft') {
-                return self::release($wpdb, self::refuse('delete_not_draft', sprintf(
+                return self::release($wpdb, $post_id, self::refuse('delete_not_draft', sprintf(
                     'post %d is `%s`, not `draft`; only a draft is ever deleted, and nothing was deleted',
                     $post_id, $status)));
             }
@@ -183,15 +183,19 @@ final class CadenceDeleteRequest {
             clean_post_cache($post_id);
             $after = get_post($post_id);
             if (!$trashed instanceof WP_Post || !$after instanceof WP_Post || $after->post_status !== 'trash') {
-                return self::release($wpdb, self::refuse('delete_failed', sprintf(
+                return self::release($wpdb, $post_id, self::refuse('delete_failed', sprintf(
                     'WordPress did not move post %d to the trash; nothing was deleted', $post_id)));
             }
             $wpdb->query('COMMIT');
+            // Again after the commit: a request running meanwhile can have
+            // cached the old row.
+            CadenceReslugRequest::forget($post_id);
             return ['ok' => true, 'created' => false, 'attestation' => 'verified',
                     'attestation_kid' => $attested['kid'],
                     'report' => ['post_id' => $post_id, 'post_status' => 'trash']];
         } catch (Throwable $e) {
             $wpdb->query('ROLLBACK');
+            CadenceReslugRequest::forget($post_id);
             throw $e;
         }
     }
@@ -201,8 +205,9 @@ final class CadenceDeleteRequest {
         return $days >= 1;
     }
 
-    private static function release(object $wpdb, array $refusal): array {
+    private static function release(object $wpdb, int $post_id, array $refusal): array {
         $wpdb->query('ROLLBACK');
+        CadenceReslugRequest::forget($post_id);
         return $refusal;
     }
 

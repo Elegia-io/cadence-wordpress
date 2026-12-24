@@ -565,6 +565,9 @@ final class CadenceReplaceRequest {
         );
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- transaction control has no WordPress API, and must not be cached.
         $wpdb->query('COMMIT');
+        // Again after the commit: a request running meanwhile can have cached
+        // the old row.
+        CadenceReslugRequest::forget($id);
         return $answer;
     }
 

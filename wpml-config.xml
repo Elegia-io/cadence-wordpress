@@ -1,0 +1,12 @@
+<wpml-config>
+    <!-- Every post meta key this plugin writes belongs to one post: copied to a
+         translation, it would make that post answer for the original. -->
+    <custom-fields>
+        <custom-field action="ignore">_cadence_external_id</custom-field>
+        <custom-field action="ignore">_cadence_key</custom-field>
+        <custom-field action="ignore">_cadence_created</custom-field>
+        <custom-field action="ignore">_cadence_adopted</custom-field>
+        <custom-field action="ignore">_cadence_rewrite_spent</custom-field>
+        <custom-field action="ignore">_cadence_rewrite_kind</custom-field>
+    </custom-fields>
+</wpml-config>

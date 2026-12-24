@@ -24,7 +24,8 @@ SLUG = "cadence-connector"
 # `readme.txt` ships and this script itself does not: the first is the file the
 # WordPress.org directory reads to build the listing and pick the release, the
 # second is a development tool.
-SHIP = [f"{SLUG}.php", "uninstall.php", "readme.txt", "README.md", "LICENSE", "includes"]
+SHIP = [f"{SLUG}.php", "uninstall.php", "readme.txt", "README.md", "LICENSE",
+        "wpml-config.xml", "includes"]
 
 
 #: The value `readme.txt` carries until the WordPress.org account that will

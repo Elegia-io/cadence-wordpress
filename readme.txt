@@ -1,6 +1,6 @@
 === Cadence Connector ===
 Contributors: elegiaio
-Tags: rest-api, wpml, multilingual, publishing, translation
+Tags: rest-api, wpml, multilingual, drafts, translation
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.1
@@ -22,14 +22,15 @@ WPML has no documented REST endpoint for creating or linking translated posts,
 so the language variants of a piece never become each other's translations
 without somebody linking them by hand. This plugin exposes an endpoint that
 writes that relationship through WPML's own `wpml_set_element_language_details`
-action, plus endpoints to publish a piece and to replace one it published.
+action, plus endpoints to create a piece as a draft or pending post and to replace one it
+created.
 
 Callers authenticate with a connector key issued on the settings screen, not as
 a WordPress user, and every request carries an Ed25519 signature over its own
-bytes: the key says a caller may publish here, the signature says this body is
+bytes: the key says a caller may write here, the signature says this body is
 the one that caller composed. A request that disagrees with the site's state
 is refused rather than reconciled: a duplicate identifier, a language the site
-does not run, a post this key did not publish.
+does not run, a post this key did not create.
 
 Nothing else is added: no post types, no front-end output, no telemetry, and no
 network requests of its own. The plugin never calls out; it only answers.
@@ -51,7 +52,7 @@ https://github.com/Elegia-io/cadence-wordpress
 2. Activate it. The ten endpoints go live under `/wp-json/cadence/v1/`.
 3. Go to **Settings → Cadence Connector** and issue a connector key: give it a
    label naming the tenant, tick the capabilities it needs, choose the byline
-   its posts carry and the post types it may publish into.
+   its posts carry and the post types it may create posts in.
 4. The key is shown once and never again; the site stores only a SHA-256 of it.
    Callers present it as an `X-Cadence-Key` header.
 
@@ -66,13 +67,13 @@ hosted plugin.
 = Does it need WPML? =
 
 Only the translation-linking endpoint does, and it supports WPML 4.5 or newer.
-Publishing and replacing work on a monolingual site with no WPML installed.
+Creating drafts and replacing work on a monolingual site with no WPML installed.
 
 = Does it work with WPML's "Translate Everything Automatically"? =
 
-No. The connector refuses to publish or replace a post while WPML's
+No. The connector refuses to create or replace a post while WPML's
 "Translate Everything Automatically" mode is on, because WPML would then
-machine-translate each piece by itself. Switch the mode off in WPML to publish.
+machine-translate each piece by itself. Switch the mode off in WPML first.
 
 == Changelog ==
 

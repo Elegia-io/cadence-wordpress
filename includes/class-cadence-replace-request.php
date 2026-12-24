@@ -246,7 +246,7 @@ final class CadenceReplaceRequest {
             // above has proven this is one of this key's pieces, so saying
             // that much tells the caller nothing it does not own.
             return ['ok' => false, 'code' => 'identifier_mismatch', 'reason' => sprintf(
-                'post %d is not `%s` on this site; it is a different piece this key published',
+                'post %d is not `%s` on this site; it is a different piece this key created',
                 $fields['post_id'], $fields['piece_id'])];
         }
 
@@ -286,8 +286,8 @@ final class CadenceReplaceRequest {
             // `/content`'s shape: the key's own scope list, never the type
             // the post is in.
             return ['ok' => false, 'code' => 'existing_post_type_out_of_scope', 'reason' => sprintf(
-                'the piece %s is on a post of a type this key does not publish into; '
-                . 'this key publishes into %s, and nothing was written',
+                'the piece %s is on a post of a type this key does not create in; '
+                . 'this key creates in %s, and nothing was written',
                 $fields['piece_id'], implode(', ', $post_types))];
         }
 
@@ -745,7 +745,7 @@ final class CadenceReplaceRequest {
 
     /** The one sentence every post this key does not reach answers, on this route and on reslug. */
     public const OUT_OF_SCOPE_REASON =
-        'the post_id does not name a post this key published or adopted; nothing was written';
+        'the post_id does not name a post this key created or adopted; nothing was written';
 
     /**
      * WHETHER THIS KEY REACHES THE POST, as one predicate: it exists, this

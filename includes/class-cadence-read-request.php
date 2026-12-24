@@ -109,7 +109,7 @@ final class CadenceReadRequest {
         $post = $post_id > 0 ? get_post($post_id) : null;
         if (!$post instanceof WP_Post || !self::admits($post, $post_types, $key_id)) {
             return self::refuse('post_out_of_scope',
-                'the link does not name a post this key published or adopted; nothing was read');
+                'the link does not name a post this key created or adopted; nothing was read');
         }
         if ($post->post_password !== '') {
             return self::refuse('read_password_protected', sprintf(

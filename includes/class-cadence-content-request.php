@@ -203,7 +203,7 @@ final class CadenceContentRequest {
         // reach that type, and says nothing about whether the type exists.
         if ($post_types !== null && !in_array($fields['post_type'], $post_types, true)) {
             return ['ok' => false, 'code' => 'post_type_out_of_scope', 'reason' => sprintf(
-                'this key publishes into %s, and the request names %s; nothing was created',
+                'this key creates in %s, and the request names %s; nothing was created',
                 implode(', ', $post_types), $fields['post_type'])];
         }
 
@@ -236,10 +236,10 @@ final class CadenceContentRequest {
             // the type explicitly is what makes a non-viewable one reachable
             // too (`CadenceKey::is_content_type`'s own docblock has the rule).
             return ['ok' => false, 'code' => 'post_type_out_of_scope', 'reason' => $post_types !== null
-                ? sprintf('this key publishes into %s, and the request names %s; nothing was created',
+                ? sprintf('this key creates in %s, and the request names %s; nothing was created',
                     implode(', ', $post_types), $fields['post_type'])
                 : 'a type that is not registered as public content has to be named in the key\'s '
-                    . 'post-type scope before this connector will publish into it; nothing was created'];
+                    . 'post-type scope before this connector will create posts in it; nothing was created'];
         }
 
         // BEFORE ANYTHING IS WRITTEN. A declaration that disagrees with the
@@ -252,7 +252,7 @@ final class CadenceContentRequest {
         // AND NOT WHILE WPML WOULD TRANSLATE THE PIECE BY ITSELF. Before the
         // repeat lookup and before any write; after the declaration, which has
         // already asked whether WPML is here.
-        $mode = CadenceWpmlMode::refusal('published');
+        $mode = CadenceWpmlMode::refusal('created');
         if ($mode !== null) {
             return $mode;
         }
@@ -287,8 +287,8 @@ final class CadenceContentRequest {
             // correcting a `post_type` field that is already right.
             if ($post_types !== null && !in_array(get_post_type($existing), $post_types, true)) {
                 return ['ok' => false, 'code' => 'existing_post_type_out_of_scope', 'reason' => sprintf(
-                    'the piece %s is already on a post of a type this key does not publish into; '
-                    . 'this key publishes into %s, and nothing was created or changed',
+                    'the piece %s is already on a post of a type this key does not create in; '
+                    . 'this key creates in %s, and nothing was created or changed',
                     $fields['piece_id'], implode(', ', $post_types))];
             }
             // NEITHER A SECOND POST NOR A REWRITE OF THE FIRST. The identifier
@@ -434,7 +434,7 @@ final class CadenceContentRequest {
         // reason anywhere in the reply.
         $not_recorded = !in_array($fields['language'], $placed, true)
             ? [[$fields['language'], sprintf(
-                'this piece was published but WPML does not hold it as %s, so it is not readable '
+                'this piece was created but WPML does not hold it as %s, so it is not readable '
                 . 'as that language on this site', $fields['language'])]]
             : [];
         return [

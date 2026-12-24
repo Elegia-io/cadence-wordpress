@@ -87,6 +87,39 @@ final class ContentRequestTest extends TestCase {
 
         $GLOBALS['pll_held'] = false;
         $r = $this->publish($this->body(['title' => 'Again'] + $one('it')));
-        $this->assertSame([], $r['report']['placed'] ?? null, $r['reason'] ?? '');
+        $this->assertSame('language_disagreement', $r['code'] ?? null, $r['reason'] ?? '');
+
+        // A type Polylang does not translate holds no language: the retry is answered.
+        $GLOBALS['pll_translated'] = false;
+        $r = $this->publish($this->body(['title' => 'And again'] + $one('it')));
+        $this->assertFalse($r['created'] ?? null, $r['reason'] ?? '');
+        $this->assertSame([], $r['report']['placed']);
+    }
+
+    /** HARM: a later publish or replace acts on another language's post. */
+    public function test_a_repeat_never_answers_with_another_languages_post(): void {
+        $en = $this->publish($this->body())['post_id'];
+        // A translation carrying a copy of the meta, listed first as the newer post is.
+        $de = 900;
+        WpStub::$posts[$de] = array_merge(WpStub::$posts[$en], ['language' => 'de']);
+        WpStub::$meta = [$de => WpStub::$meta[$en]] + WpStub::$meta;
+
+        $r = $this->publish($this->body(['title' => 'Again']));
+        $this->assertSame($en, $r['post_id'] ?? null, $r['reason'] ?? '');
+
+        // Only the copy is left.
+        unset(WpStub::$meta[$en], WpStub::$posts[$en]);
+        $r = $this->publish($this->body(['title' => 'Once more']));
+        $this->assertSame('language_disagreement', $r['code'] ?? null, $r['reason'] ?? '');
+        $this->assertSame(409, CadenceRestRoute::respond($r)['status']);
+        $this->assertArrayNotHasKey('post_id', $r);
+        $this->assertCount(1, WpStub::$inserted, 'a second post was created');
+
+        // Unless WPML does not translate the type: then there is no language to disagree on.
+        WpStub::$posts[$de]['language'] = null;
+        WpStub::$wpml_untranslated_types = ['post'];
+        $r = $this->publish($this->body(['title' => 'Untranslated']));
+        $this->assertSame($de, $r['post_id'] ?? null, $r['reason'] ?? '');
+        $this->assertSame([], $r['report']['placed']);
     }
 }

@@ -418,6 +418,13 @@ indistinguishable, to the caller, from one that never ran. Retried without an
 identifier, it puts the same article on the site twice. So the identifier decides: one already on a post is answered with that
 post, and nothing is created.
 
+**A repeat is answered only with a post in the asked language.** A translation or
+a cloned post can carry a copy of the identifier. On a site with WPML or Polylang,
+the answer is a post the site holds as the request's `language`, or one of a post
+type WPML or Polylang reports as not translated. A post of a translated type that
+holds another language, or none, is never the answer. When no post qualifies, the request is refused with `language_disagreement`
+(409) and nothing is created or changed.
+
 **And the identifier is the calling key's own.** `piece_id` is a name the
 caller chose, so two tenants on one WordPress may pick the same string and mean
 two different pieces. The lookup is scoped to the key that is asking: a key
@@ -432,7 +439,7 @@ second time.
 | `200` | it already existed | `created: false`, same `post_id`, and the post's current `revision` when the caller may edit that post |
 | `400` | the body is wrong, or names a post type this site does not register | `bad_request` |
 | `403` | the request was signed for another site (`publish_wrong_site`) or too long ago (`publish_expired`), the status is not `draft` or `pending` (`status_not_allowed`), the key does not reach this post type (`post_type_out_of_scope`), or already has this piece in a type it may not create in (`existing_post_type_out_of_scope`) | nothing was created |
-| `409` | the site disagrees: the declaration, or this piece's own language (`capability_mismatch`, `unsupported_language`) | nothing was created |
+| `409` | the site disagrees: the declaration, or this piece's own language (`capability_mismatch`, `unsupported_language`), or the piece is on the site but not in that language (`language_disagreement`) | nothing was created |
 
 A successful answer reports **what the call did**, not merely that a row
 appeared:
@@ -874,7 +881,7 @@ the reason is prose and changes freely.
 | `group_unknown` | 409 | WPML returned nothing usable for a post, which is not "in no group" |
 | `already_grouped` | 409 | a post's group holds an element this plan does not name, so creating a group would detach it. A post alone in its own group is admitted: that is the state WPML leaves every post in |
 | `group_disagreement` | 409 | the site's group for a post is not the one named |
-| `language_disagreement` | 409 | the site serves a post in a different language from the one the plan calls it. The plan's code is what would be written, so this would change the language the site serves |
+| `language_disagreement` | 409 | the site serves a post in a different language from the one the plan calls it. The plan's code is what would be written, so this would change the language the site serves. On `/content`: the piece is on the site, but on no post the site holds in the asked language |
 | `post_out_of_scope` | 403 | a post the plan names is not one the presenting key reaches: absent, not this connector's, or another key's, told apart by nothing the caller can read |
 | `post_type_out_of_scope` | 403 | the post type named is not one this key may create in |
 | `existing_post_type_out_of_scope` | 403 | this key's own piece is already on a post of a type this key does not name: on a `/content` repeat, a replacement or a slug change |

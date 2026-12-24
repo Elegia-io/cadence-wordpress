@@ -279,10 +279,11 @@ final class CadenceAdmin {
         }
         // NO `issued` ARGUMENT AT ALL, not even a flag: the screen asks the
         // stash whether there is a secret to show, so there is nothing here for
-        // a log or a `Referer` to carry. `error` is not a secret and stays.
+        // a log or a `Referer` to carry. `error` is a code from
+        // `CadenceKey::ERRORS`, never the sentence.
         wp_safe_redirect(add_query_arg(array_filter([
             'page'   => self::PAGE,
-            'error'  => $error,
+            'error'  => array_search($error, CadenceKey::ERRORS, true),
         ]), admin_url('options-general.php')));
         exit;
     }
@@ -292,11 +293,10 @@ final class CadenceAdmin {
             return;
         }
         echo '<div class="wrap"><h1>Cadence Connector</h1>';
-        // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- a message this screen's own redirect set, read for display only, sanitized and escaped; it changes no state.
-        if (!empty($_GET['error'])) {
-            echo '<div class="notice notice-error"><p>'
-                // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- a message this screen's own redirect set, read for display only, sanitized and escaped; it changes no state.
-                . esc_html(sanitize_text_field(wp_unslash((string) $_GET['error']))) . '</p></div>';
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- a code this screen's own redirect set, only looked up in a fixed list; it changes no state.
+        $code = $_GET['error'] ?? null;
+        if (is_string($code) && isset(CadenceKey::ERRORS[$code])) {
+            echo '<div class="notice notice-error"><p>' . esc_html(CadenceKey::ERRORS[$code]) . '</p></div>';
         }
         // TAKEN, NOT READ: the stash is deleted in the same call that answers
         // it, so a reload of this screen shows the key once and never again --

@@ -502,6 +502,10 @@ final class WpdbStub {
     /** When true, `get_var` fails as a real one does: null and `last_error` set. */
     public bool $get_var_fails = false;
 
+    public function esc_like(string $text): string {
+        return addcslashes($text, '_%\\');
+    }
+
     public function prepare(string $sql, ...$args): string {
         foreach ($args as $arg) {
             $sql = preg_replace_callback('/%[ds]/', static fn (array $m): string => $m[0] === '%d'
@@ -559,8 +563,9 @@ final class WpdbStub {
     }
 
     /**
-     * One column. Only the post meta lookup by exact key and value, over
-     * every row the stub holds and never through the meta cache.
+     * One column. The post meta lookup by exact key and value, over every row
+     * the stub holds and never through the meta cache, and `uninstall.php`'s
+     * option names.
      */
     public function get_col(string $sql): array {
         $this->log[] = $sql;
@@ -568,6 +573,9 @@ final class WpdbStub {
         if ($this->get_col_fails) {
             $this->last_error = 'Deadlock found when trying to get lock';
             return [];
+        }
+        if (str_starts_with($sql, 'SELECT option_name FROM wp_options WHERE ')) {
+            return array_map('strval', array_keys(WpStub::$options));
         }
         if (preg_match("/\\ASELECT `post_id` FROM `wp_postmeta` WHERE `meta_key` = '((?:[^'\\\\]|\\\\.)*)' AND `meta_value` = '((?:[^'\\\\]|\\\\.)*)'\\z/s",
                        $sql, $m) !== 1) {
@@ -1190,6 +1198,10 @@ function url_to_postid(string $url): int {
     }
     $path = (string) parse_url($url, PHP_URL_PATH);
     return WpStub::$permalinks[$path] ?? 0;
+}
+
+function is_multisite(): bool {
+    return false;
 }
 
 function delete_option(string $name): bool {

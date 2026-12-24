@@ -66,4 +66,27 @@ final class ContentRequestTest extends TestCase {
         unset(WpStub::$reads['get_option:' . CadenceKey::OPTION], WpStub::$reads['get_option:home']);
         $this->assertSame([], WpStub::$reads, 'the replay read the site');
     }
+
+    /** HARM: a piece published in the wrong language while the reply says it is right. */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function test_polylang_reports_only_the_language_the_post_holds(): void {
+        require __DIR__ . '/polylang-stub.php';
+        WpStub::$wpml_reads = WpStub::$wpml_writes = false;
+        $GLOBALS['pll_held'] = 'it';
+        $one = static fn (string $lang): array => ['piece_id' => 'piece-' . $lang, 'language' => $lang,
+            'declared' => ['multilingual' => false, 'languages' => [$lang]]];
+
+        $r = $this->publish($this->body($one('en')));
+        $this->assertSame('polylang_language_not_default', $r['code'] ?? null);
+        $this->assertSame(409, CadenceRestRoute::respond($r)['status']);
+        $this->assertSame([], WpStub::$inserted);
+
+        $r = $this->publish($this->body($one('it')));
+        $this->assertSame(['it'], $r['report']['placed'] ?? null, $r['reason'] ?? '');
+
+        $GLOBALS['pll_held'] = false;
+        $r = $this->publish($this->body(['title' => 'Again'] + $one('it')));
+        $this->assertSame([], $r['report']['placed'] ?? null, $r['reason'] ?? '');
+    }
 }

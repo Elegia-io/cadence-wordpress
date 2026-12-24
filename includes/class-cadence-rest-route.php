@@ -338,6 +338,7 @@ final class CadenceRestRoute {
         // say whether it is: the site has to change, not the request.
         'wpml_translate_everything_on'      => 409,
         'wpml_translate_everything_unknown' => 409,
+        'polylang_language_not_default'     => 409,
         'wpml_unavailable'           => 503,
         'no_row_lock'                => 503,
         'insert_failed'              => 500,

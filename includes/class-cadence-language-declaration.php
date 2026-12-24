@@ -37,6 +37,9 @@ final class CadenceLanguageDeclaration {
      *  tested for covering all of them rather than the ones its tests named. */
     public const REFUSAL_CODES = ['bad_request', 'capability_mismatch', 'unsupported_language'];
 
+    /** Polylang files a new post under the site default, and nothing here sets another. */
+    public const POLYLANG_REFUSAL = 'polylang_language_not_default';
+
     /**
      * CHECK THE DECLARATION AGAINST THE SITE.
      *
@@ -184,6 +187,26 @@ final class CadenceLanguageDeclaration {
         }
         $code = $details->language_code;
         return is_string($code) && $code !== '' ? $code : null;
+    }
+
+    /** Whether Polylang is here: it implements none of the WPML hooks `verify` asks about. */
+    public static function polylang(): bool {
+        return function_exists('pll_default_language') && function_exists('pll_get_post_language');
+    }
+
+    /**
+     * On a Polylang site, only the default language may be placed. A site that
+     * names no default is refused too.
+     *
+     * @return array{ok: false, code: string, reason: string}|null
+     */
+    public static function polylang_refusal(string $language): ?array {
+        if (!self::polylang() || pll_default_language() === $language) {
+            return null;
+        }
+        return ['ok' => false, 'code' => self::POLYLANG_REFUSAL, 'reason' => sprintf(
+            'this site runs Polylang and %s is not its default language; the connector can only '
+            . 'place a piece in the default language, so nothing was created', $language)];
     }
 
     /**

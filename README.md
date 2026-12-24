@@ -34,7 +34,10 @@ This plugin exposes an endpoint that writes that relationship through WPML's own
   there is no second build, and which one a site is must be **declared** in
   the request rather than detected here. The creating and replacing
   endpoints do not need WPML. Where WPML is active, they refuse while its
-  *Translate Everything Automatically* mode is on: switch it off first.
+  *Translate Everything Automatically* mode is on: switch it off first. On a
+  Polylang site `/content` places only the default language (others are refused
+  as `polylang_language_not_default`), and `placed` is what
+  `pll_get_post_language` answers for the post.
 
 ## Installing
 

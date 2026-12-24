@@ -90,7 +90,8 @@ final class CadenceContentRequest {
                                  CadenceAttestation::CODE, 'publish_wrong_site', 'publish_expired',
                                  CadenceAttestation::SPENT_CODE, 'spend_failed',
                                  CadenceWpmlMode::ON, CadenceWpmlMode::UNKNOWN,
-                                 CadenceLanguageDeclaration::POLYLANG_REFUSAL];
+                                 CadenceLanguageDeclaration::POLYLANG_REFUSAL,
+                                 'language_disagreement'];
 
     /**
      * @param array    $body       the JSON body, already decoded
@@ -274,7 +275,25 @@ final class CadenceContentRequest {
 
         // SCOPED TO THE ASKING KEY, so this branch cannot answer with a post
         // the key may not act on -- see `find_by_external_id`.
-        $existing = self::find_by_external_id($fields['piece_id'], $key_id);
+        $mine = self::find_by_external_id($fields['piece_id'], $key_id);
+        // AND ONLY IN THE ASKED LANGUAGE. A translation or a clone can carry a
+        // copy of the identifier, so the first match may be another language's
+        // post (cadence-wordpress#65).
+        $existing = null;
+        foreach ($mine as $id) {
+            if (self::placed($id, 'post_' . get_post_type($id), $fields['language'], $multilingual, false)
+                    === [$fields['language']]) {
+                $existing = $id;
+                break;
+            }
+        }
+        // REFUSED, NOT CREATED: the identifier is taken, and a second post
+        // under it is the duplicate this class exists to prevent.
+        if ($existing === null && $mine !== []) {
+            return ['ok' => false, 'code' => 'language_disagreement', 'reason' => sprintf(
+                'the piece %s is already on this site, but not on a post the site holds as %s; '
+                . 'nothing was created or changed', $fields['piece_id'], $fields['language'])];
+        }
         if ($existing !== null) {
             // AND THE FOUND POST'S TYPE IS INSIDE THE KEY'S SCOPE TOO, or the
             // scope is enforced on creation and abandoned on the repeat: a key
@@ -303,15 +322,14 @@ final class CadenceContentRequest {
             // means "this piece"; a body that differs under it means the caller
             // believes it is publishing something new, and the live article is
             // not this code's to overwrite on that belief.
-            // ASKED, NEVER WRITTEN. This post already exists, and
+            // NOTHING IS WRITTEN. This post already exists, and
             // `CadenceLanguageDeclaration::record` would hand it a new trid,
             // which WPML documents as dropping every translation relation the
-            // post has -- including ones a human made by hand. So the repeat
-            // reports the language the site HOLDS, which is also how a caller
-            // discovers a post that predates the language ever being recorded.
+            // post has -- including ones a human made by hand. The site has
+            // already said above that it holds the asked language.
             $answer = ['ok' => true, 'created' => false, 'post_id' => $existing,
                        'report' => self::report($fields, $existing, $unsupported,
-                           self::placed($existing, $element_type, $fields['language'], $multilingual, false))]
+                           [$fields['language']])]
                       + self::attested($attested);
             // WITH THE REVISION THE POST ACTUALLY HOLDS, which is how a caller
             // whose body no longer matches the site finds that out -- and how
@@ -573,7 +591,8 @@ final class CadenceContentRequest {
     }
 
     /**
-     * THE POST THIS KEY ALREADY HAS UNDER THIS IDENTIFIER, or null.
+     * EVERY POST THIS KEY ALREADY HAS UNDER THIS IDENTIFIER, in any language;
+     * the caller picks by language.
      *
      * SCOPED TO THE ASKING KEY, AND THAT IS THE FIX RATHER THAN A REFUSAL
      * BOLTED ON AFTERWARDS. `piece_id` is the CALLER's name for its own piece:
@@ -601,8 +620,10 @@ final class CadenceContentRequest {
      * then refuse it here, leaving this key unable to find its OWN post behind
      * another tenant's row -- which is the duplicate again, arrived at by a
      * different route.
+     *
+     * @return list<int>
      */
-    private static function find_by_external_id(string $piece_id, ?string $key_id): ?int {
+    private static function find_by_external_id(string $piece_id, ?string $key_id): array {
         $found = get_posts([
             // EVERY POST TYPE THIS SITE REGISTERS, named explicitly rather
             // than `'any'`. `'any'` is a WP_Query SPECIAL CASE that excludes
@@ -632,11 +653,9 @@ final class CadenceContentRequest {
             'posts_per_page' => -1,
             'no_found_rows'  => true,
         ]);
-        foreach ($found as $id) {
-            if (CadenceKey::created_by((int) $id, $key_id)) {
-                return (int) $id;
-            }
-        }
-        return null;
+        return array_values(array_filter(
+            array_map('intval', $found),
+            static fn (int $id): bool => CadenceKey::created_by($id, $key_id)
+        ));
     }
 }

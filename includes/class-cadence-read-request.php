@@ -196,6 +196,30 @@ final class CadenceReadRequest {
             && in_array($post->post_status, CadenceAdoptRequest::STATUSES, true);
     }
 
+    /**
+     * HOW A REFUSAL NAMES OTHER POSTS: by id only where this key could read the
+     * post, and as a count for the rest.
+     *
+     * @param list<int> $ids
+     */
+    public static function name_posts(array $ids, ?array $post_types, ?string $key_id): string {
+        sort($ids);
+        $named = array_values(array_filter($ids, static function (int $id) use ($post_types, $key_id): bool {
+            $post = get_post($id);
+            return $post instanceof WP_Post && self::admits($post, $post_types, $key_id);
+        }));
+        $parts = [];
+        if ($named !== []) {
+            $parts[] = (count($named) === 1 ? 'post ' : 'posts ') . implode(', ', $named);
+        }
+        $rest = count($ids) - count($named);
+        if ($rest > 0) {
+            $parts[] = sprintf('%d %spost%s this key cannot read', $rest,
+                               $named === [] ? '' : 'other ', $rest === 1 ? '' : 's');
+        }
+        return implode(' and ', $parts);
+    }
+
     private static function refuse(string $code, string $reason): array {
         return ['ok' => false, 'code' => $code, 'reason' => $reason];
     }

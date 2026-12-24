@@ -7,7 +7,8 @@
 # to acquire a test runner would be the largest thing in the repository.
 set -euo pipefail
 : "${PODMAN:=sudo -n podman}"
-: "${PHP_IMAGE:=docker.io/library/wordpress:cli-php8.3}"
+# Pinned by digest: this runs under sudo. `wordpress:cli-php8.3` as of 25/12/2026.
+: "${PHP_IMAGE:=docker.io/library/wordpress@sha256:a4fff017eb08c03187e90fe52d4bff8d3a4d4a5103de05829a6e747c4ca3056e}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PHPUNIT_PHAR="${HERE}/.phpunit.phar"
 
@@ -25,6 +26,6 @@ if ! echo "${PHPUNIT_SHA256}  ${PHPUNIT_PHAR}" | sha256sum -c --quiet -; then
 fi
 
 exec $PODMAN run --rm --entrypoint php \
-  -v "${HERE}:/p:z" -w /p "$PHP_IMAGE" \
+  -v "${HERE}:/p:ro,z" -w /p "$PHP_IMAGE" \
   /p/.phpunit.phar --bootstrap tests/bootstrap.php --do-not-cache-result --colors=never \
   --fail-on-empty-test-suite --fail-on-skipped --fail-on-incomplete --fail-on-risky "$@" tests

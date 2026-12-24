@@ -461,15 +461,15 @@ final class CadenceLinkRequest {
                 $outside = self::members_outside_plan($actual, $p['element_type'], $posts);
                 if ($outside === false) {
                     return ['ok' => false, 'code' => 'group_unknown', 'reason' => sprintf(
-                        'post %d is in translation group %d, but WPML would not say which elements that '
+                        'post %d is in a translation group, but WPML would not say which elements that '
                         . 'group holds; refusing to regroup a post whose relations cannot be read',
-                        $p['post_id'], $actual)];
+                        $p['post_id'])];
                 }
                 if ($outside !== []) {
                     return ['ok' => false, 'code' => 'already_grouped', 'reason' => sprintf(
-                        'post %d is in translation group %d with %s, which this plan does not name, so a '
+                        'post %d is in a translation group with %s, which this plan does not name, so a '
                         . 'new group cannot be created without detaching %s',
-                        $p['post_id'], $actual, self::posts_phrase($outside),
+                        $p['post_id'], CadenceReadRequest::name_posts($outside, $post_types, $key_id),
                         count($outside) === 1 ? 'it' : 'them')];
                 }
             }
@@ -497,8 +497,9 @@ final class CadenceLinkRequest {
             }
             if (!$create && $actual !== $trid) {
                 return ['ok' => false, 'code' => 'group_disagreement', 'reason' => sprintf(
-                    'post %d is in translation group %s on this site, but the plan says %d; refusing to write a link over a disagreement',
-                    $p['post_id'], $actual === null ? 'none' : (string) $actual, $trid)];
+                    'post %d is %s on this site, but the plan says %d; refusing to write a link over a disagreement',
+                    $p['post_id'], $actual === null ? 'in no translation group' : 'in another translation group',
+                    $trid)];
             }
         }
 
@@ -951,16 +952,6 @@ final class CadenceLinkRequest {
             }
         }
         return array_values(array_unique($outside));
-    }
-
-    /**
-     * `post 12`, or `posts 12, 14`. The refusal names what it is protecting.
-     *
-     * @param list<int> $ids
-     */
-    private static function posts_phrase(array $ids): string {
-        sort($ids);
-        return (count($ids) === 1 ? 'post ' : 'posts ') . implode(', ', $ids);
     }
 
     /**

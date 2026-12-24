@@ -15,6 +15,7 @@ so building a release needs nothing installed.
 """
 import argparse
 import re
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -222,7 +223,10 @@ def main(argv: list[str] | None = None) -> int:
             src = HERE / name
             if not src.exists():
                 sys.exit(f"{name} is missing; refusing to build an incomplete plugin")
-            files = sorted(src.rglob("*")) if src.is_dir() else [src]
+            # TRACKED FILES ONLY: a stray file in a local checkout does not ship.
+            files = [HERE / line for line in subprocess.run(
+                ["git", "-C", str(HERE), "ls-files", "-z", "--", name],
+                check=True, capture_output=True, text=True).stdout.split("\0") if line]
             for f in files:
                 if f.is_file():
                     arc = f"{SLUG}/{f.relative_to(HERE)}"

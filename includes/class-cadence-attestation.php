@@ -566,6 +566,7 @@ final class CadenceAttestation {
      */
     public static function verify(?string $presented, string $route, array $fields,
                                   ?string $key_id): array {
+        self::$key_id = (string) $key_id;
         $flag = $key_id === null ? null : CadenceKey::unsigned_ok($key_id);
         $exempt = $flag !== null;
 
@@ -675,6 +676,9 @@ final class CadenceAttestation {
         return ['ok' => true, 'attestation' => 'verified', 'kid' => $parsed['kid']];
     }
 
+    /** The connector key of the request in hand, for its ledger row. */
+    private static string $key_id = '';
+
     /** The option-name prefix of one spent request's record. */
     public const SPENT_PREFIX = 'cadence_spent_';
 
@@ -684,8 +688,9 @@ final class CadenceAttestation {
     /**
      * SPEND THIS REQUEST, once: null when it had not been used, or the refusal.
      *
-     * Keyed on the digest of the material, which carries `site` and
-     * `issued_at`, so a re-signed retry is a new request and a replay of the
+     * Keyed on the connector key `verify` last ran for and the material, so two
+     * keys sending the same bytes do not share a row. The material carries
+     * `site` and `issued_at`, so a re-signed retry is a new request and a replay of the
      * captured one is not. The row lives until `issued_at` plus the window,
      * after which the window check refuses the body anyway. `$now` is the
      * instant that window check measured: read once, so the check and the
@@ -701,7 +706,7 @@ final class CadenceAttestation {
     public static function spend(string $route, array $fields, int $now): ?array {
         global $wpdb;
         $at = (int) CadenceAdoptRequest::issued_at((string) $fields['issued_at']);
-        $name = self::SPENT_PREFIX . bin2hex(self::digest(self::material($route, $fields)));
+        $name = self::SPENT_PREFIX . bin2hex(self::digest(self::$key_id . "\n" . self::material($route, $fields)));
         $wpdb->query($wpdb->prepare(
             "DELETE FROM `{$wpdb->options}` WHERE `option_name` LIKE %s AND CAST(`option_value` AS UNSIGNED) < %d",
             addcslashes(self::SPENT_PREFIX, '_%\\') . '%', $now - CadenceAdoptRequest::WINDOW));

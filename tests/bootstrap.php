@@ -1627,6 +1627,7 @@ final class WP_REST_Request {
 require_once __DIR__ . '/../includes/class-cadence-key.php';
 require_once __DIR__ . '/../includes/class-cadence-attestation.php';
 require_once __DIR__ . '/../includes/class-cadence-language-declaration.php';
+require_once __DIR__ . '/../includes/class-cadence-languages.php';
 
 $GLOBALS['wpdb'] = new WpdbStub();
 

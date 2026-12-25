@@ -142,16 +142,19 @@ final class CadenceDeleteRequest {
         }
         // ALONE IN ITS TRANSLATION GROUP, as `/adopt/release` asks: a trash-sync
         // bridge can trash a whole group with its draft, published posts
-        // included. Asked only of a multilingual site; a silent WPML refuses.
-        if (has_filter('wpml_element_language_details')) {
-            $element_type = 'post_' . get_post_type($post_id);
-            $trid = CadenceLinkRequest::current_trid($post_id, $element_type);
-            $outside = $trid === null ? []
-                : ($trid === false ? false
-                    : CadenceLinkRequest::members_outside_plan($trid, $element_type, [['post_id' => $post_id]]));
+        // included. Asked only of a multilingual site; a silent plugin refuses,
+        // and so do two at once. On Polylang a post with no language, of a type
+        // it does not translate, has no group to ask about. The type alone does
+        // not settle it: switched off later, its posts keep their links.
+        $backend = CadenceLanguages::backend();
+        $type = (string) get_post_type($post_id);
+        if (($backend !== null || has_filter('wpml_element_language_details'))
+                && !($backend === CadenceLanguages::POLYLANG && CadenceLanguageDeclaration::untranslated($type)
+                    && CadenceLanguages::language_of($post_id, 'post_' . $type) === null)) {
+            $outside = CadenceLanguages::siblings($post_id, 'post_' . $type);
             if ($outside === false) {
                 return self::refuse('group_unknown', sprintf(
-                    'WPML would not say which posts share post %d\'s translation group; nothing was deleted',
+                    'the site\'s translation plugin would not say which posts share post %d\'s translation group; nothing was deleted',
                     $post_id));
             }
             if ($outside !== []) {

@@ -1,6 +1,6 @@
 <?php
 /**
- * Decide whether one WPML link plan may be written, then write it.
+ * Decide whether one translation link plan may be written, then write it.
  *
  * THIS CODE DOES NOT TRUST ITS CALLER, and that is its whole reason for
  * existing as more than a relay. The caller computes a plan and has its own
@@ -43,6 +43,11 @@
  * `wpml_element_language_details` read immediately afterwards, in the SAME
  * request, answers with the trid the write just invented, which is what lets
  * the create path complete live rather than across two requests.
+ *
+ * POLYLANG GROUPS POSTS WITHOUT A GROUP ID and links them in one call, so it
+ * has its own path, `run_polylang`, entered after the same checks. The rules
+ * are the ones above: everything is read first, and a relation the plan does
+ * not name is never dropped.
  *
  * WPML reports only PUBLISHED posts from `wpml_get_element_translations`
  * unless it is asked with `all_statuses`, outside an admin request. See
@@ -203,6 +208,9 @@ final class CadenceLinkRequest {
         // as agreeable and every write goes nowhere: a `200 {"written": 2}`
         // that linked nothing at all.
         //
+        // Two plugins at once are refused with the same code: neither one's
+        // answer about a group can be taken for the site's.
+        //
         // The question is asked of the CAPABILITY -- is anything listening --
         // and not of a name: `defined('ICL_SITEPRESS_VERSION')` would be a
         // check on the spelling of an implementation, and answers yes for a
@@ -212,9 +220,10 @@ final class CadenceLinkRequest {
         // 4.5 or newer, and a refusal here names the WPML the site reports,
         // so a support report says which one was in play. It is the value of
         // the refusal's `wpml_version` and nothing else.
-        if (!has_filter('wpml_element_language_details') || !has_action('wpml_set_element_language_details')) {
+        $backend = CadenceLanguages::backend();
+        if ($backend !== CadenceLanguages::WPML && $backend !== CadenceLanguages::POLYLANG) {
             return array_filter(['ok' => false, 'code' => 'wpml_unavailable', 'reason' =>
-                'nothing on this site implements the WPML translation-group hooks, so a link cannot be read or written here',
+                'this site must run exactly one translation plugin, WPML or Polylang, so a link cannot be read or written here',
                 'wpml_version' => self::observed_wpml_version()], static fn ($v) => $v !== null);
         }
 
@@ -410,6 +419,9 @@ final class CadenceLinkRequest {
         if ($site !== null) {
             return ['ok' => false, 'code' => 'bad_plan', 'reason' => $site];
         }
+        if ($backend === CadenceLanguages::POLYLANG) {
+            return self::run_polylang($plan, $posts, $piece_id, $attested, $post_types, $key_id);
+        }
 
         $create = $plan['create_group'];
         $trid   = $plan['trid'];
@@ -554,11 +566,87 @@ final class CadenceLinkRequest {
                 self::write_element($p, $trid);
             }
         }
-        // WHAT THE ATTESTATION SAID, carried down from the verification above
-        // rather than re-derived: one verification per request, and a second
-        // here would be a second chance to disagree with the first. The same
-        // two fields the other two routes answer with, so a caller reading them
-        // never has to know which route it called.
+        return self::answer($posts, $piece_id, $attested);
+    }
+
+    /**
+     * THE SAME LINK ON A POLYLANG SITE. Entered once every check that does not
+     * depend on the plugin has passed.
+     *
+     * EVERY POST IS CHECKED BEFORE THE ONE WRITE, because
+     * `pll_save_post_translations` protects nothing: it unlinks every old
+     * sibling its array omits, and quietly drops an entry whose post holds
+     * another language than its key says.
+     *
+     * NO LANGUAGE IS EVER SET HERE. `pll_set_post_language` on a grouped post
+     * rewrites its group.
+     *
+     * NOT CAUGHT: a person linking one of these posts in wp-admin between the
+     * check and the write. The WPML path has the same window.
+     *
+     * @param list<array> $posts the validated plan, source first
+     */
+    private static function run_polylang(array $plan, array $posts, ?string $piece_id, array $attested,
+                                         ?array $post_types, ?string $key_id): array {
+        if ($plan['trid'] !== null) {
+            return ['ok' => false, 'code' => 'bad_plan', 'reason' =>
+                    'the plan names a trid, and this site runs Polylang, whose translation groups have no number; '
+                    . 'nothing was linked'];
+        }
+        if (!$plan['create_group']) {
+            return ['ok' => false, 'code' => 'no_group_named',
+                    'reason' => 'no trid and create_group is not set; there is no group to join'];
+        }
+        // One type for the whole plan: `validate_shape` refuses a mix.
+        $type = (string) get_post_type($posts[0]['post_id']);
+        if (CadenceLanguageDeclaration::untranslated($type)) {
+            return ['ok' => false, 'code' => 'bad_plan', 'reason' => sprintf(
+                'Polylang does not translate the post type %s on this site, so its posts cannot be linked; '
+                . 'nothing was linked', $type)];
+        }
+        $named = array_column($posts, 'post_id');
+        $group = [];
+        foreach ($posts as $p) {
+            $language = CadenceLanguages::language_of($p['post_id'], $p['element_type']);
+            $siblings = CadenceLanguages::siblings($p['post_id'], $p['element_type']);
+            if ($language === null || $siblings === false) {
+                return ['ok' => false, 'code' => 'group_unknown', 'reason' => sprintf(
+                    'post %d: Polylang would not say which language it is in or which posts translate it; '
+                    . 'nothing was linked', $p['post_id'])];
+            }
+            if ($language !== $p['language_code']) {
+                return ['ok' => false, 'code' => 'language_disagreement', 'reason' => sprintf(
+                    'post %d is in %s on this site, but the plan calls it %s; nothing was linked',
+                    $p['post_id'], $language, $p['language_code'])];
+            }
+            $outside = array_values(array_diff($siblings, $named));
+            if ($outside !== []) {
+                return ['ok' => false, 'code' => 'already_grouped', 'reason' => sprintf(
+                    'post %d is in a translation group with %s, which this plan does not name, so linking it '
+                    . 'would detach %s; nothing was linked',
+                    $p['post_id'], CadenceReadRequest::name_posts($outside, $post_types, $key_id),
+                    count($outside) === 1 ? 'it' : 'them')];
+            }
+            $group[$p['language_code']] = $p['post_id'];
+        }
+        pll_save_post_translations($group);
+        // COUNTED FROM THE SITE, not from the plan: Polylang attaches the posts
+        // one by one, and a link needs two.
+        $linked = count(self::linked($posts));
+        return ['written' => $linked === 0 ? 0 : $linked + 1] + self::answer($posts, $piece_id, $attested);
+    }
+
+    /**
+     * The answer once every write of the plan was issued.
+     *
+     * @param list<array> $posts the validated plan, source first
+     */
+    private static function answer(array $posts, ?string $piece_id, array $attested): array {
+        // WHAT THE ATTESTATION SAID, carried down from the one verification
+        // of this request rather than re-derived: a second would be a second
+        // chance to disagree with the first. The same two fields the other two
+        // routes answer with, so a caller reading them never has to know which
+        // route it called.
         $answer = ['ok' => true, 'written' => count($posts),
                    'attestation' => $attested['attestation']]
             + (isset($attested['kid']) ? ['attestation_kid' => $attested['kid']] : []);
@@ -627,7 +715,9 @@ final class CadenceLinkRequest {
      * as linked only when the site puts it in that same group. A group that
      * cannot be read at all (`false`, or `null` for "in no group") links
      * nothing, and `written` beside an empty `linked` is the honest shape for
-     * writes that went nowhere.
+     * writes that went nowhere. Polylang has no group id to compare, so there a
+     * translation is linked when the source's group names it and its own group
+     * names the source.
      *
      * `placed` is empty here and always will be, for the mirror image of the
      * reason `linked` is empty on `/content`: this route associates posts that
@@ -652,17 +742,6 @@ final class CadenceLinkRequest {
         // when it placed that piece, so the two rows join on both fields; a
         // translation's id would be a different piece's, and picking one of
         // several would be arbitrary.
-        $group  = self::current_trid($source['post_id'], $source['element_type']);
-
-        $linked = [];
-        if (is_int($group)) {
-            foreach (array_slice($posts, 1) as $p) {
-                if (self::current_trid($p['post_id'], $p['element_type']) === $group) {
-                    $linked[] = $p['language_code'];
-                }
-            }
-        }
-
         return [
             'piece_id' => $piece_id,
             'post_id'  => $source['post_id'],
@@ -671,13 +750,44 @@ final class CadenceLinkRequest {
             // what `/content` reported under `placed` for this piece, and
             // leaving it out makes an empty `linked` unambiguous: nothing was
             // associated, rather than "only the piece itself".
-            'linked'   => $linked,
+            'linked'   => self::linked($posts),
             // Nothing was refused per language. Every refusal this route has is
             // total -- it returns `ok: false` and writes nothing -- so a report
             // exists only where there is no refusal to list. Measured, not
             // assumed empty.
             'refused'  => [],
         ];
+    }
+
+    /**
+     * The languages of the plan's translations that the site now holds in the
+     * source's group. See `report()`.
+     *
+     * @param list<array> $posts the validated plan, source first
+     * @return list<string>
+     */
+    private static function linked(array $posts): array {
+        $source = $posts[0];
+        $linked = [];
+        if (CadenceLanguages::backend() === CadenceLanguages::POLYLANG) {
+            // BOTH ENDS ARE ASKED. Polylang writes the list of members once and
+            // then attaches each post to it, so a post that failed to attach is
+            // still on the list the source reads.
+            $named = CadenceLanguages::siblings($source['post_id'], $source['element_type']) ?: [];
+            foreach (array_slice($posts, 1) as $p) {
+                $back = CadenceLanguages::siblings($p['post_id'], $p['element_type']) ?: [];
+                if (in_array($p['post_id'], $named, true) && in_array($source['post_id'], $back, true)) {
+                    $linked[] = $p['language_code'];
+                }
+            }
+        } elseif (is_int($group = self::current_trid($source['post_id'], $source['element_type']))) {
+            foreach (array_slice($posts, 1) as $p) {
+                if (self::current_trid($p['post_id'], $p['element_type']) === $group) {
+                    $linked[] = $p['language_code'];
+                }
+            }
+        }
+        return $linked;
     }
 
     /**

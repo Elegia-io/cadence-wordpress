@@ -24,6 +24,7 @@ if (!defined('ABSPATH')) {
 require_once __DIR__ . '/includes/class-cadence-key.php';
 require_once __DIR__ . '/includes/class-cadence-attestation.php';
 require_once __DIR__ . '/includes/class-cadence-language-declaration.php';
+require_once __DIR__ . '/includes/class-cadence-languages.php';
 require_once __DIR__ . '/includes/class-cadence-wpml-mode.php';
 require_once __DIR__ . '/includes/class-cadence-link-request.php';
 require_once __DIR__ . '/includes/class-cadence-revision.php';

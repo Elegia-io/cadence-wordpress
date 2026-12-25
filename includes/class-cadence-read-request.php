@@ -25,7 +25,7 @@
  * and `issued_at` proves who asked, for this site, within the window; the text travels back under TLS only, as `/adopt/preview`'s does.
  * The route takes no unsigned-publish exemption (`NO_EXEMPTION`).
  *
- * IT WRITES NOTHING: no post row, no meta, no WPML relation.
+ * IT WRITES NOTHING: no post row, no meta, no translation relation.
  */
 
 declare(strict_types=1);
@@ -115,13 +115,14 @@ final class CadenceReadRequest {
             return self::refuse('read_password_protected', sprintf(
                 'post %d is password-protected, and its text is not read; nothing was read', $post_id));
         }
-        // LAST, so every refusal above answers without asking WPML anything.
+        // LAST, so every refusal above answers without asking about translations.
         $element_type = 'post_' . $post->post_type;
-        $language = CadenceLinkRequest::current_language($post_id, $element_type);
+        $language = CadenceLanguages::language_of($post_id, $element_type);
         $translations = self::translations($post_id, $element_type, $post_types, $key_id);
         if ($language === null || $translations === null) {
             return self::refuse('group_unknown', sprintf(
-                'WPML would not say which language post %d is in or which posts translate it; '
+                'the site\'s translation plugin would not say which language post %d is in or which posts '
+                . 'translate it; '
                 . 'nothing was read', $post_id));
         }
         $seo = [];
@@ -149,20 +150,29 @@ final class CadenceReadRequest {
 
     /**
      * The OTHER posts in this post's translation group, language => post id;
-     * `[]` in no group; null when WPML gives no usable answer, which is never
-     * read as "no translations".
+     * `[]` in no group; null when the site gives no usable answer, which is
+     * never read as "no translations".
      */
     private static function translations(int $post_id, string $element_type, ?array $post_types,
                                          ?string $key_id): ?array {
-        $trid = CadenceLinkRequest::current_trid($post_id, $element_type);
-        if ($trid === false) {
-            return null;
+        if (CadenceLanguages::backend() === CadenceLanguages::POLYLANG) {
+            // The rows WPML would answer with, so one loop reads both.
+            $siblings = CadenceLanguages::siblings($post_id, $element_type);
+            $rows = $siblings === false ? false : array_map(static fn (int $id): object => (object) [
+                'element_id'    => $id,
+                'language_code' => CadenceLanguages::language_of($id, $element_type),
+            ], $siblings);
+        } else {
+            $trid = CadenceLinkRequest::current_trid($post_id, $element_type);
+            if ($trid === false) {
+                return null;
+            }
+            if ($trid === null) {
+                return [];
+            }
+            // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WPML's own hook, which cannot carry this plugin's prefix.
+            $rows = apply_filters('wpml_get_element_translations', false, $trid, $element_type, false, true);
         }
-        if ($trid === null) {
-            return [];
-        }
-        // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WPML's own hook, which cannot carry this plugin's prefix.
-        $rows = apply_filters('wpml_get_element_translations', false, $trid, $element_type, false, true);
         if (!is_array($rows)) {
             return null;
         }

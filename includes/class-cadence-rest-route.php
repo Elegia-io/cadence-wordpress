@@ -246,8 +246,8 @@ final class CadenceRestRoute {
      *
      * `adopt_post_out_of_scope` is the same rule on the adopt routes: one
      * code and one fixed sentence for a post that is absent, of a type or in a
-     * state the key may not adopt, one of the site's own pages, or carrying
-     * another key's rows. `post_already_identified` stays apart only for a
+     * state the key may not adopt, a page no administrator has offered, or
+     * carrying another key's rows. `post_already_identified` stays apart only for a
      * post whose rows are this key's own. A key's release answers
      * `not_adopted` alike for an absent post and one it did not adopt.
      *

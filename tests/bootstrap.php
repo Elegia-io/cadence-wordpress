@@ -794,6 +794,11 @@ function is_post_type_viewable(string $type): bool {
 }
 
 /** Single-value meta, including WordPress's own answer for meta that is not there. */
+/** Core registers `page` as hierarchical and `post` as flat. */
+function is_post_type_hierarchical(string $type): bool {
+    return $type === 'page';
+}
+
 function get_post_meta(int $post_id, string $key = '', bool $single = false) {
     WpStub::read('get_post_meta');
     [$meta, $rows] = [WpStub::$meta, WpStub::$meta_rows];

@@ -6,6 +6,7 @@
         <custom-field action="ignore">_cadence_key</custom-field>
         <custom-field action="ignore">_cadence_created</custom-field>
         <custom-field action="ignore">_cadence_adopted</custom-field>
+        <custom-field action="ignore">_cadence_offered</custom-field>
         <custom-field action="ignore">_cadence_rewrite_spent</custom-field>
         <custom-field action="ignore">_cadence_rewrite_kind</custom-field>
     </custom-fields>

@@ -496,7 +496,14 @@ final class CadenceKey {
      */
     public static function revoke(string $id): bool {
         $keys = self::records();
-        if (!isset($keys[$id]) || $keys[$id]['revoked_at'] !== null) {
+        if (!array_key_exists($id, $keys)) {
+            return false;
+        }
+        // A MALFORMED RECORD IS REVOKED LIKE ANY OTHER.
+        if (!is_array($keys[$id])) {
+            $keys[$id] = ['label' => '', 'caps' => []];
+        }
+        if (($keys[$id]['revoked_at'] ?? null) !== null) {
             return false;
         }
         $keys[$id]['hash']       = null;
@@ -510,13 +517,25 @@ final class CadenceKey {
      * no use for them and a template that prints one is a template that leaks
      * the only stored half of the credential.
      *
-     * @return array<string, array{label: string, caps: list<string>, author?: int, post_types?: list<string>, created: int, revoked_at: int|null}>
+     * A MALFORMED RECORD answers with `malformed` naming the bad field and
+     * nothing else of it but its label and revocation, so that the screen can
+     * list it, and every key after it, and revoke it.
+     *
+     * @return array<string, array{label: string, caps: list<string>, author?: int, post_types?: list<string>, created?: int, revoked_at: int|null, malformed?: string}>
      */
     public static function all(): array {
         $out = [];
         foreach (self::records() as $id => $record) {
+            $wrong = self::wrong_field($record);
+            $label = is_array($record) ? ($record['label'] ?? '') : '';
+            $safe  = ['label' => is_string($label) ? $label : '',
+                      'revoked_at' => is_array($record) ? ($record['revoked_at'] ?? null) : null];
+            if ($wrong !== null) {
+                $out[$id] = $safe + ['caps' => [], 'malformed' => $wrong];
+                continue;
+            }
             unset($record['hash']);
-            $out[$id] = $record;
+            $out[$id] = $safe + $record;
         }
         return $out;
     }
@@ -562,13 +581,7 @@ final class CadenceKey {
         if (is_array($record) && ($record['revoked_at'] ?? null) !== null) {
             return null;
         }
-        $wrong = match (true) {
-            !is_array($record) => 'record',
-            !is_string($record['hash'] ?? null) => 'hash',
-            !is_array($record['caps'] ?? null) => 'caps',
-            array_key_exists('post_types', $record) && !is_array($record['post_types']) => 'post_types',
-            default => null,
-        };
+        $wrong = self::wrong_field($record);
         if ($wrong !== null) {
             // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- the reply may not say which; the site's log does.
             error_log(sprintf('cadence-connector: connector key %s refused: its stored %s has the wrong type',
@@ -582,6 +595,19 @@ final class CadenceKey {
             return null;
         }
         return $keys[$id];
+    }
+
+    /** The first field of a stored record that is not what `issue` writes, or null. */
+    private static function wrong_field($record): ?string {
+        $strings = static fn ($list): bool => is_array($list) && $list === array_filter($list, 'is_string');
+        return match (true) {
+            !is_array($record) => 'record',
+            // A revoked record holds a null hash.
+            ($record['revoked_at'] ?? null) === null && !is_string($record['hash'] ?? null) => 'hash',
+            !$strings($record['caps'] ?? null) => 'caps',
+            array_key_exists('post_types', $record) && !$strings($record['post_types']) => 'post_types',
+            default => null,
+        };
     }
 
     /**

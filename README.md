@@ -309,7 +309,8 @@ since the old key's secret cannot be recovered to edit in place.
 
 **Revoking** is the *Revoke* button beside the key. It takes effect on the next
 request; the row stays, marked revoked, so there is a record that this tenant had
-a key and that it was withdrawn.
+a key and that it was withdrawn. A key whose stored record is damaged is listed
+as *malformed*: it is refused at every use, and can be revoked like any other.
 
 Issue **one key per tenant**. A key shared between clients turns one compromised
 site into all of them, and revoking it for one revokes it for all.
@@ -552,7 +553,7 @@ something a human took down is the same destruction one field across.
 | `400` | the body is wrong | `bad_replacement`; re-sending cannot help |
 | `403` | the key does not reach this post (`post_out_of_scope`: absent, not this connector's, or another key's, told apart by nothing in the reply), or this key's own piece sits in a type it does not name (`existing_post_type_out_of_scope`) | nothing was written; re-reading cannot help |
 | `409` | the site disagrees | nothing was written; re-read and try again |
-| `503` | the site would not open a transaction, or (`retranslate` only) its posts table is not InnoDB | nothing was attempted |
+| `503` | the site would not open a transaction, or (`retranslate` only) its posts table is not InnoDB or its engine cannot be read | nothing was attempted |
 
 **The check and the write are one act.** A check that merely runs earlier in the
 same request is not a guard against a second writer: the edit that matters is
@@ -765,13 +766,42 @@ and `language`. The caller then confirms with the resolved `post_id`:
 `_cadence_adopted`, an audit record of which key adopted the post, when, and
 what it was before. They are written in one database transaction, the record
 first and `_cadence_external_id` last, so a failure that cannot be undone in
-full still leaves the record, and the post can be released. Only a post in `publish`, `draft`, `pending`, `future`
-or `private`, carrying no password, of a type the key names, not one of this
-site's own pages (front page, posts page, privacy policy), and not already
-carrying any of the three rows, may be adopted. A post already adopted under
-the same piece by the same key repeats without writing again (`adopt_repeat`,
-carrying the piece's current title, content and status); any other post
-already carrying an identity refuses `post_already_identified`.
+full still leaves the record, and the post can be released.
+
+**What may be adopted.** A signed request from a key holding `content.adopt`
+may adopt a post that meets all of these:
+
+- its type is one the key names, is viewable, and supports `title` and `editor`;
+- its status is `publish`, `draft`, `pending`, `future` or `private`, and it
+  has no password;
+- it has no translations yet, and carries none of the three rows;
+- **if its type is hierarchical, as `page` is, an administrator has offered
+  that post to Cadence.** No page is offered until someone does it.
+
+So a key that names `post` may adopt any post of the site that meets the other
+conditions, with no offer. Name on a key only the types it should reach.
+
+**Offering a page.** On **Pages**, a user holding `manage_options` ticks the
+pages and picks **Offer to Cadence** under *Bulk actions*; the list then marks
+each one *Offered to Cadence*. **Withdraw offer to Cadence** takes the offer
+back. The same two actions are on the list screen of every hierarchical type a
+key may name. The front page, the posts page and the privacy policy page are
+pages like any other: offer one only if Cadence should have it. The offer is
+kept in protected post meta (`_cadence_offered`) that no connector route
+writes and WordPress's REST API does not expose, it holds for that one post
+and not for a copy, and it is read again just before the adoption is written.
+It stays until withdrawn: withdrawing it does not undo an adoption, and
+releasing a page does not withdraw it.
+
+**If a key leaks, revoke it** on **Settings → Cadence Connector**. Withdrawing
+offers is not enough: the key still reaches posts of flat types and every post
+it has created or adopted. After revoking, release in wp-admin any post that key
+adopted and should not have.
+
+A post already adopted under the same piece by the same key repeats without
+writing again (`adopt_repeat`, carrying the piece's current title, content and
+status); any other post already carrying an identity refuses
+`post_already_identified`.
 
 **Undoing an adoption** is `/adopt/release`, which removes the same three
 rows and touches nothing else: no WPML relation is written or destroyed. It
@@ -823,9 +853,10 @@ post from a draft before it asks.
 published between the status check and the write, so where the posts table uses
 another engine, or the database does not name one, a `retranslate` is refused
 with `retranslate_not_transactional` and nothing is written. The `reason` explains
-why and how to fix it: back up the database, check the backup restores, then
-convert the table to InnoDB, ideally by the site's developers or hosting
-provider. Confirmed `text` is not affected.
+why and what to do. For another engine: back up the database, check the backup
+restores, then convert the table to InnoDB, ideally by the site's developers or
+hosting provider. Where the database names no engine: ask them to check which one
+the table uses. Confirmed `text` is not affected.
 
 **The record is visible in wp-admin.** A post that has taken at least one
 confirmed rewrite shows a read-only "Confirmed rewrites" box on its edit
@@ -897,9 +928,9 @@ the reason is prose and changes freely.
 | `group_disagreement` | 409 | the site's group for a post is not the one named |
 | `language_disagreement` | 409 | the site serves a post in a different language from the one the plan calls it. The plan's code is what would be written, so this would change the language the site serves. On `/content`: the piece is on the site, but on no post the site holds in the asked language |
 | `post_out_of_scope` | 403 | a post the plan names is not one the presenting key reaches: absent, not this connector's, or another key's, told apart by nothing the caller can read |
-| `post_type_out_of_scope` | 403 | the post type named is not one this key may create in |
+| `post_type_out_of_scope` | 403 | the post type named is not one this key may create in, or not one the connector works on for any key |
 | `existing_post_type_out_of_scope` | 403 | this key's own piece is already on a post of a type this key does not name: on a `/content` repeat, a replacement or a slug change |
-| `link_post_type_out_of_scope` | 403 | a post the plan names is in a type this key does not name |
+| `link_post_type_out_of_scope` | 403 | a post the plan names is in a type this key does not name, or not one the connector works on for any key |
 | `source_group_unset` | 500 | the source was written and the site still puts it in no group, so there was no group for the translations to join. **The source was written**; the translations were not |
 | `source_group_unreadable` | 500 | the source was written and WPML then said nothing usable about it, so its group cannot be named. **The source was written**; the translations were not |
 | `wpml_unavailable` | 503 | nothing on this site implements the WPML hooks. The reply carries `wpml_version`, the WPML version the site reports, when it reports one: a record for support, never a reason for the refusal |
@@ -945,7 +976,7 @@ the reason is prose and changes freely.
 | `adopt_expired` | 403 | `issued_at` is more than 300 seconds from this site's clock; nothing was read or written |
 | `adopt_link_unresolved` | 409 | the link is not this site's own wp-admin edit link or a permalink of a post on this site; nothing was read |
 | `adopt_types_unscoped` | 403 | the key names no post types, and adopting needs a key scoped to the types it may reach |
-| `adopt_post_out_of_scope` | 403 | the post is not one this key may adopt: absent, of a type this key may not adopt, in a state that cannot be adopted or password-protected, one of this site's own pages (front page, posts page, privacy policy), or carrying another key's rows. One fixed sentence names no id, so a key cannot tell these apart; the operator checks the post in wp-admin. Nothing was written |
+| `adopt_post_out_of_scope` | 403 | the post is not one this key may adopt: absent, of a type this key may not adopt, in a state that cannot be adopted or password-protected, a page (or a post of another hierarchical type) no administrator has offered to Cadence, or carrying another key's rows. One fixed sentence names no id, so a key cannot tell these apart; the operator checks the post in wp-admin. Nothing was written |
 | `post_already_identified` | 409 | the post carries this key's own piece identity under another piece, so it cannot be adopted again; or, on release, the post this key adopted carries another key's stamp or another piece |
 | `adopt_repeat` | 409 | the post is already adopted under this piece by this key; nothing was written again |
 | `adopt_piece_taken` | 409 | this piece is already on another post this key created or adopted (or one that predates the per-key stamp); nothing was written. A piece id is the key's own name for its piece, as on `/content`: the same id on another key's post is not this key's piece and does not refuse |

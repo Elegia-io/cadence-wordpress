@@ -453,16 +453,23 @@ final class CadenceReplaceRequest {
         if (strcasecmp($engine, 'InnoDB') === 0) {
             return null;
         }
-        $why = $engine === ''
+        // THE CONVERSION IS THE FIX ONLY FOR AN ENGINE THE DATABASE NAMED: a
+        // table whose engine it did not report may be InnoDB already.
+        if ($engine === '') {
             /* translators: %s: the name of the database table that holds posts. */
-            ? sprintf(__('The new translation was not saved, and nothing on your site was changed. Your database did not say which storage engine the table that holds your posts (%s) uses, so this site cannot be sure it can lock a post while updating it. Without that lock, a post published at that very moment could show your visitors a translation nobody has read.', 'cadence-connector'),
-                $wpdb->posts)
+            $why = sprintf(__('The new translation was not saved, and nothing on your site was changed. Your database did not say which storage engine the table that holds your posts (%s) uses, so this site cannot be sure it can lock a post while updating it. Without that lock, a post published at that very moment could show your visitors a translation nobody has read.', 'cadence-connector'),
+                $wpdb->posts);
+            /* translators: %s: the name of the database table that holds posts. */
+            $fix = sprintf(__('Please ask your hosting provider or your developers to check which storage engine the table %s uses and why the database does not report it. Once it reports InnoDB, ask for the new translation again.', 'cadence-connector'),
+                $wpdb->posts);
+        } else {
             /* translators: 1: the name of the database table that holds posts, 2: the name of its storage engine, for example MyISAM. */
-            : sprintf(__('The new translation was not saved, and nothing on your site was changed. The database table that holds your posts (%1$s) uses the %2$s storage engine, which cannot lock a post while it is being updated. Without that lock, a post published at that very moment could show your visitors a translation nobody has read.', 'cadence-connector'),
+            $why = sprintf(__('The new translation was not saved, and nothing on your site was changed. The database table that holds your posts (%1$s) uses the %2$s storage engine, which cannot lock a post while it is being updated. Without that lock, a post published at that very moment could show your visitors a translation nobody has read.', 'cadence-connector'),
                 $wpdb->posts, $engine);
-        /* translators: %s: the name of the database table that holds posts. */
-        $fix = sprintf(__('To fix this, move the table to the InnoDB storage engine. First make a full backup of the database and check that it can be restored. Then, at a quiet time, run this database command: ALTER TABLE `%s` ENGINE=InnoDB; and ask for the new translation again. Warning: this changes your database, and a mistake can lose content or take your site offline. We strongly recommend leaving it to your developers or your hosting provider.', 'cadence-connector'),
-            $wpdb->posts);
+            /* translators: %s: the name of the database table that holds posts. */
+            $fix = sprintf(__('To fix this, move the table to the InnoDB storage engine. First make a full backup of the database and check that it can be restored. Then, at a quiet time, run this database command: ALTER TABLE `%s` ENGINE=InnoDB; and ask for the new translation again. Warning: this changes your database, and a mistake can lose content or take your site offline. We strongly recommend leaving it to your developers or your hosting provider.', 'cadence-connector'),
+                $wpdb->posts);
+        }
         return ['ok' => false, 'code' => 'retranslate_not_transactional', 'reason' => $why . ' ' . $fix];
     }
 

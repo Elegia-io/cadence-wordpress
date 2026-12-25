@@ -310,7 +310,7 @@ final class CadenceAdoptRequest {
      * LET AN ADOPTED POST GO: remove the three rows, in the order
      * `_cadence_external_id`, `_cadence_key`, `_cadence_adopted`, and nothing
      * else. The record goes last, so a failure part-way leaves it and a retry
-     * is still a release. WPML relations are untouched.
+     * is still a release. Translation relations are untouched.
      *
      * @param array $body `piece_id`, `post_id`, `site`, `issued_at`.
      */
@@ -388,11 +388,11 @@ final class CadenceAdoptRequest {
      * @return array refusal, or {post: WP_Post, language: string}
      */
     private static function check_release(int $post_id, ?string $piece_id, ?string $key_id): array {
-        // ROW 5: without WPML the group check cannot run, and a release that
+        // ROW 5: without one plugin to ask, the group check cannot run, and a release that
         // cannot check refuses.
-        if (!has_filter('wpml_element_language_details') || !has_action('wpml_set_element_language_details')) {
+        if (!in_array(CadenceLanguages::backend(), [CadenceLanguages::WPML, CadenceLanguages::POLYLANG], true)) {
             return self::refuse('wpml_unavailable',
-                'nothing on this site implements the WPML translation-group hooks, so nothing can be released');
+                'this site must run exactly one translation plugin, WPML or Polylang, so nothing can be released');
         }
         // ROWS 6 AND 7, ONE GATE FOR A KEY: the post exists and carries an
         // adoption record naming this key. An absent post, a post with no
@@ -430,26 +430,23 @@ final class CadenceAdoptRequest {
         }
         // ROW 9.
         $element_type = 'post_' . $post->post_type;
-        $trid = CadenceLinkRequest::current_trid($post_id, $element_type);
-        $language = CadenceLinkRequest::current_language($post_id, $element_type);
-        if ($trid === false || $language === null) {
+        $language = CadenceLanguages::language_of($post_id, $element_type);
+        if ($language === null) {
             return self::refuse('group_unknown', sprintf(
-                'WPML reports no language for post %d; nothing was changed', $post_id));
+                'the site\'s translation plugin reports no language for post %d; nothing was changed', $post_id));
         }
         // ROW 10: alone in its group, counting drafts. Otherwise the group's
         // source would leave scope while the group persists.
-        if ($trid !== null) {
-            $outside = CadenceLinkRequest::members_outside_plan($trid, $element_type, [['post_id' => $post_id]]);
-            if ($outside === false) {
-                return self::refuse('group_unknown', sprintf(
-                    'WPML would not say which posts share post %d\'s translation group; nothing was changed',
-                    $post_id));
-            }
-            if ($outside !== []) {
-                return self::refuse('already_grouped', sprintf(
-                    'post %d has translations; remove it from its translation group first, then release it; '
-                    . 'nothing was changed', $post_id));
-            }
+        $outside = CadenceLanguages::siblings($post_id, $element_type);
+        if ($outside === false) {
+            return self::refuse('group_unknown', sprintf(
+                'the site\'s translation plugin would not say which posts share post %d\'s translation group; '
+                . 'nothing was changed', $post_id));
+        }
+        if ($outside !== []) {
+            return self::refuse('already_grouped', sprintf(
+                'post %d has translations; remove it from its translation group first, then release it; '
+                . 'nothing was changed', $post_id));
         }
         return ['post' => $post, 'language' => $language];
     }
@@ -515,7 +512,7 @@ final class CadenceAdoptRequest {
         }
         if (in_array('language', $own, true)
                 && (!is_string($body['language'] ?? null) || preg_match(self::LANGUAGE, $body['language']) !== 1)) {
-            return 'language is not a WPML language code';
+            return 'language is not written as a language code';
         }
         if (in_array('link', $own, true) && (!is_string($body['link'] ?? null) || trim($body['link']) === '')) {
             return 'link is not a non-blank string';
@@ -576,9 +573,9 @@ final class CadenceAdoptRequest {
     private static function check(int $post_id, string $piece_id, ?array $post_types, ?string $key_id,
                                   bool $preview): array {
         // ROW 5.
-        if (!has_filter('wpml_element_language_details') || !has_action('wpml_set_element_language_details')) {
+        if (!in_array(CadenceLanguages::backend(), [CadenceLanguages::WPML, CadenceLanguages::POLYLANG], true)) {
             return self::refuse('wpml_unavailable',
-                'nothing on this site implements the WPML translation-group hooks, so nothing can be adopted');
+                'this site must run exactly one translation plugin, WPML or Polylang, so nothing can be adopted');
         }
         // ROW 6: a key issued blank publishes anywhere and adopts nothing.
         if ($post_types === null || $post_types === []) {
@@ -600,7 +597,7 @@ final class CadenceAdoptRequest {
                 return self::refuse('post_already_identified', sprintf(
                     'post %d already carries a piece identity; nothing was written', $post_id));
             }
-            $language = CadenceLinkRequest::current_language($post_id, $element_type);
+            $language = CadenceLanguages::language_of($post_id, $element_type);
             return ['ok' => false, 'code' => 'adopt_repeat',
                     'reason' => sprintf('post %d is already adopted under this piece by this key', $post_id),
                     'report' => self::reply(false, $piece_id, ['post' => $post, 'language' => $language],
@@ -612,25 +609,25 @@ final class CadenceAdoptRequest {
                 'this piece is already on another post this key created or adopted; nothing was written');
         }
         // ROW 14.
-        $trid = CadenceLinkRequest::current_trid($post_id, $element_type);
-        $language = CadenceLinkRequest::current_language($post_id, $element_type);
-        if ($trid === false || $language === null) {
+        $language = CadenceLanguages::language_of($post_id, $element_type);
+        if ($language === null) {
             return self::refuse('group_unknown', sprintf(
-                'WPML reports no language for post %d; nothing was written', $post_id));
+                'the site\'s translation plugin reports no language for post %d; nothing was written', $post_id));
         }
         // ROW 15: alone in its group, counting drafts.
-        if ($trid !== null) {
-            $outside = CadenceLinkRequest::members_outside_plan($trid, $element_type, [['post_id' => $post_id]]);
-            if ($outside === false) {
-                return self::refuse('group_unknown', sprintf(
-                    'WPML would not say which posts share post %d\'s translation group; nothing was written',
-                    $post_id));
-            }
-            if ($outside !== []) {
-                return self::refuse('already_grouped', sprintf(
-                    'post %d already has translations; nothing was written', $post_id));
-            }
+        $outside = CadenceLanguages::siblings($post_id, $element_type);
+        if ($outside === false) {
+            return self::refuse('group_unknown', sprintf(
+                'the site\'s translation plugin would not say which posts share post %d\'s translation group; '
+                . 'nothing was written', $post_id));
         }
+        if ($outside !== []) {
+            return self::refuse('already_grouped', sprintf(
+                'post %d already has translations; nothing was written', $post_id));
+        }
+        // Polylang's groups have no number, so its record holds null.
+        $trid = CadenceLanguages::backend() === CadenceLanguages::WPML
+            ? CadenceLinkRequest::current_trid($post_id, $element_type) : null;
         return ['post' => $post, 'trid' => $trid, 'language' => $language];
     }
 

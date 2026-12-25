@@ -241,11 +241,14 @@ final class CadenceAdmin {
                 . 'and Cadence can no longer link it.', $post_id);
         }
         $why = [
-            'wpml_unavailable' => 'WPML is not active on this site, so its translation group cannot be checked.',
+            'wpml_unavailable' => 'this site does not run exactly one translation plugin, WPML or Polylang, so its '
+                . 'translation group cannot be checked.',
             'post_missing'     => 'it could not be found.',
             'not_adopted'      => 'Cadence did not adopt it, so there is nothing to release.',
-            'group_unknown'    => 'WPML could not say which translation group it is in. Try again later.',
-            'already_grouped'  => 'it has translations. Remove it from its translation group in WPML first, '
+            'group_unknown'    => 'the site\'s translation plugin could not say which posts translate it. Try '
+                . 'again later.',
+            'already_grouped'  => 'it has translations. Remove it from its translation group in the site\'s '
+                . 'translation plugin first, '
                 . 'then release it.',
         ];
         if (($result['code'] ?? null) === 'adopt_failed') {

@@ -4,11 +4,11 @@ Tags: rest-api, wpml, multilingual, drafts, translation
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.19.0
+Stable tag: 0.20.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Receives articles from Cadence, Elegia's content system, as WordPress drafts, with each language version linked as a WPML translation.
+Receives articles from Cadence, Elegia's content system, as WordPress drafts, with each language version linked as a WPML or Polylang translation.
 
 == Description ==
 
@@ -16,13 +16,14 @@ Cadence is Elegia's content system. It drafts, translates and reviews articles
 in a brand's own voice, starting from what the brand has already published.
 This plugin is how those articles reach your site: Cadence sends each finished
 piece to WordPress as a draft for you to review and publish, and links its
-language versions as WPML translations so nobody has to do it by hand.
+language versions as WPML or Polylang translations so nobody has to do it by hand.
 
-WPML has no documented REST endpoint for creating or linking translated posts,
-so the language variants of a piece never become each other's translations
-without somebody linking them by hand. This plugin exposes an endpoint that
-writes that relationship through WPML's own `wpml_set_element_language_details`
-action, plus endpoints to create a piece as a draft or pending post and to replace one it
+Neither WPML nor free Polylang documents a REST endpoint for creating or linking
+translated posts, so the language variants of a piece never become each other's
+translations without somebody linking them by hand. This plugin exposes an
+endpoint that writes that relationship through WPML's own
+`wpml_set_element_language_details` action or Polylang's
+`pll_save_post_translations` function, plus endpoints to create a piece as a draft or pending post and to replace one it
 created.
 
 Callers authenticate with a connector key issued on the settings screen, not as
@@ -39,8 +40,17 @@ The translation-linking endpoint supports WPML 4.5 or newer. The plugin checks
 that WPML's translation hooks are present, not which WPML version is installed,
 so an older WPML is not refused, but it is outside the supported range. Only
 WPML's core plugin is used, not the String Translation or Translation Management
-add-ons. Monolingual sites run the same plugin with no WPML; which one a site
-is must be declared in the request rather than detected here.
+add-ons.
+
+Polylang free 3.9 or later is supported; Polylang Pro is not needed. The plugin
+checks that Polylang is there, not which version is installed. A post type other
+than posts and pages must be enabled for translation in Polylang's settings.
+Free Polylang does not let two languages share a slug. The language in a
+subdirectory of the URL is supported; a subdomain or a domain per language has
+not been tested. A site with WPML and Polylang both active is refused.
+
+Monolingual sites run the same plugin with neither. Whether a site is
+multilingual must be declared in the request rather than detected here.
 
 Source, full endpoint reference and the security model:
 https://github.com/Elegia-io/cadence-wordpress
@@ -64,10 +74,16 @@ No. It answers requests and makes none of its own. It has no update-fetching
 code of its own either: updates arrive through WordPress.org like any other
 hosted plugin.
 
-= Does it need WPML? =
+= Does it need WPML or Polylang? =
 
-Only the translation-linking endpoint does, and it supports WPML 4.5 or newer.
-Creating drafts and replacing work on a monolingual site with no WPML installed.
+Only a multilingual site does: WPML 4.5 or newer, or Polylang 3.9 or later.
+Creating drafts and replacing work on a monolingual site with neither. There, a
+piece must be in the language of the site's locale.
+
+= Can I run WPML and Polylang together? =
+
+No. Each keeps its own record of a post's language, so the connector refuses
+to create or link while both are active.
 
 = Does it work with WPML's "Translate Everything Automatically"? =
 
@@ -76,6 +92,31 @@ No. The connector refuses to create or replace a post while WPML's
 machine-translate each piece by itself. Switch the mode off in WPML first.
 
 == Changelog ==
+
+= 0.20.0 =
+* Polylang (free, 3.9 or later) is supported: a piece is published in every
+  enabled language, translations are linked, and reading, adopting, releasing
+  and deleting work as they do with WPML. WPML and Polylang active together
+  are refused.
+* With neither WPML nor Polylang, `/content` accepts only the language of the
+  site's locale and refuses any other (`unsupported_language`). Check the site
+  language under **Settings → General** before upgrading.
+* A repeated `/content` request is answered only with a post in the asked
+  language; otherwise it is refused (`language_disagreement`).
+* A page, or a post of another hierarchical type, can be adopted only after an
+  administrator picks **Offer to Cadence** for it.
+* A key works only on post types that are viewable and support a title and an
+  editor. This also applies to keys already issued.
+* A `retranslate` on a posts table that is not InnoDB is refused
+  (`retranslate_not_transactional`).
+* Refusals name only the posts the key can read, and no translation group
+  numbers. Another key's adoption in progress is no longer disclosed.
+* Ships `wpml-config.xml`, so WPML does not copy the connector's post meta to
+  translations.
+* A slug change now fires `post_updated`, so SEO and redirect plugins learn the
+  new address. A refused write no longer leaves the unsaved text in the cache.
+* Deleting the plugin removes its rows from the options table and every page
+  offer.
 
 = 0.19.0 =
 * Every endpoint now answers only over HTTPS. A request over plain HTTP is
@@ -236,6 +277,9 @@ machine-translate each piece by itself. Switch the mode off in WPML first.
   publishes a type no longer links it either.
 
 == Upgrade Notice ==
+
+= 0.20.0 =
+Adds Polylang. Without WPML or Polylang, a piece must now be in the site's language. Pages must be offered before adoption. Keys no longer work on post types without a title, editor or public view.
 
 = 0.19.0 =
 The site must answer over HTTPS, and the Cadence sending service must be on its matching release: each refuses the other's older requests. Upgrade both together.

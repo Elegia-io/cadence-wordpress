@@ -20,7 +20,7 @@ final class CadenceRestRoute {
      * per request is a cost the header comment does not need to impose.
      * `release-plan.py` refuses a release where the two disagree.
      */
-    public const VERSION = '0.19.0';
+    public const VERSION = '0.20.0';
 
     /**
      * THE REPLY'S OWN SHAPE, as a number the caller can compare with `<=`

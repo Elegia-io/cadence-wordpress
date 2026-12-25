@@ -4,11 +4,11 @@
 in a brand's own voice, starting from what the brand has already published.
 This plugin is how those articles reach your site: Cadence sends each finished
 piece to WordPress as a draft for you to review and publish, and links its
-language versions as WPML translations so nobody has to do it by hand.
+language versions as WPML or Polylang translations so nobody has to do it by hand.
 
 The plugin creates a piece as a draft or pending post, replaces a piece it
 created, and links the
-language variants of a piece into a single WPML translation group.
+language variants of a piece into a single WPML or Polylang translation group.
 
 ## Why it exists
 
@@ -20,30 +20,41 @@ other's translations. Somebody publishing in four languages links three pairs by
 hand for every piece.
 
 This plugin exposes an endpoint that writes that relationship through WPML's own
-`wpml_set_element_language_details` action.
+`wpml_set_element_language_details` action, or on a Polylang site through
+`pll_save_post_translations`, which free Polylang has.
 
 ## Requirements
 
 - WordPress 6.5+
 - PHP 8.1+
-- WPML 4.5 or newer, for the translation-linking endpoint on a multilingual site:
-  only WPML's core plugin is used, not the String Translation or Translation
-  Management add-ons. This is the supported range, not a version check: the
-  plugin checks that WPML's translation hooks are present, so an older WPML is
-  not refused, but it is outside the supported range. Monolingual sites run the same plugin with no WPML;
-  there is no second build, and which one a site is must be **declared** in
-  the request rather than detected here. The creating and replacing
-  endpoints do not need WPML. Where WPML is active, they refuse while its
-  *Translate Everything Automatically* mode is on: switch it off first. On a
-  Polylang site `/content` places only the default language (others are refused
-  as `polylang_language_not_default`), and `placed` is what
-  `pll_get_post_language` answers for the post. A custom post type must be
-  enabled for translation in Polylang's settings (it is not by default), or the
-  post is created with `placed: []`; after enabling it, set that post's language
-  by hand. With neither WPML nor Polylang, `/content`
-  places only the language of the site's locale (`de` on `de_DE`) and refuses
-  any other as `unsupported_language`, whatever other multilingual plugin is
-  active.
+- A multilingual site needs one of WPML or Polylang. Both active at once is
+  refused. Monolingual sites run the same plugin with neither; there is no
+  second build, and whether a site is multilingual must be **declared** in the
+  request rather than detected here.
+- WPML 4.5 or newer: only WPML's core plugin is used, not the String Translation
+  or Translation Management add-ons. Where WPML is active, creating and
+  replacing refuse while its *Translate Everything Automatically* mode is on:
+  switch it off first.
+- Polylang free 3.9 or later (tested with 3.9.3 on WordPress 6.8, which Polylang
+  3.9 requires). Polylang Pro is not needed, and its features are not used.
+  - A custom post type must be enabled for translation in Polylang's settings
+    (it is not by default). Until then a multilingual `/content` request for it
+    is refused (`capability_mismatch`).
+  - Free Polylang does not let two languages share a slug.
+  - The language in a URL directory (`/de/...`) is tested; a subdomain or a
+    domain per language is not.
+  - No categories or tags are assigned. A new post left on the site's default
+    category is moved to that category's translation, where one exists.
+  - On a site declared monolingual, `/content` places only the default language
+    (others are refused as `polylang_language_not_default`). A post type
+    Polylang does not translate is created with `placed: []`.
+
+These are supported ranges, not version checks: the plugin checks that the
+translation plugin's hooks or functions are present, so an older one is not
+refused. Each language code sent must equal the code the plugin uses on the site
+(`it`, `pt-br`). With neither WPML nor Polylang, `/content` places only the
+language of the site's locale (`de` on `de_DE`) and refuses any other as
+`unsupported_language`, whatever other multilingual plugin is active.
 
 ## Installing
 
@@ -621,7 +632,7 @@ erases instead of trashing) is refused before anything is touched.
 | `200` | trashed | `ok: true`, `post_id`, `post_status: "trash"` |
 | `400` | `piece_id`, `post_id`, `site` or `issued_at` missing or the wrong type | `bad_delete` |
 | `403` | the key does not reach the post (`post_out_of_scope`), its type is not on the key (`existing_post_type_out_of_scope`), the connector did not create it (`delete_not_created`), it was signed for another site (`delete_wrong_site`) or too long ago (`delete_expired`), or the request is unsigned or altered (`attestation_unverified`) | nothing was deleted |
-| `409` | the post is not a draft (`delete_not_draft`, the reason names its status), holds another piece (`identifier_mismatch`), has translations (`delete_grouped`), or WPML will not name its group (`group_unknown`) | nothing was deleted |
+| `409` | the post is not a draft (`delete_not_draft`, the reason names its status), holds another piece (`identifier_mismatch`), has translations (`delete_grouped`), or the translation plugin will not name its group (`group_unknown`) | nothing was deleted |
 | `503` | the site would not open a transaction (`no_row_lock`), or has the trash switched off (`delete_trash_disabled`) | nothing was attempted |
 | `500` | WordPress did not trash it (`delete_failed`) | nothing was deleted |
 
@@ -637,7 +648,7 @@ shape it cannot read: an empty request authorises nothing, so there is nothing
 there to say yes to.
 
 **And the plan must carry an attestation**, verified *before this site is asked
-anything at all*: before WPML is looked for, before the scope is settled,
+anything at all*: before the translation plugin is looked for, before the scope is settled,
 before a group is read. Every refusal under it discloses something about the
 client's site, and the signature is what earns the right to look. The one thing
 decided ahead of it is whether the plan can be rendered into bytes at all: a
@@ -701,6 +712,14 @@ half-way, and the two codes for it (`source_group_unset`,
 `source_group_unreadable`) carry `written: 1` and the report, so a reply always
 says what was done. Nothing is destroyed either way: the path refuses unless
 every post is in no group to begin with.
+
+**On Polylang** the groups have no number, so a plan takes `create_group: true`
+and `trid: null` only; a `trid` is `bad_plan`, and so is a post type Polylang
+does not translate. Every post is checked for its language and for translations
+the plan does not name before the one write, because Polylang unlinks any
+translation that write leaves out. There is no source-alone step, so no
+half-written code. A person linking one of these posts between the check and the
+write is not caught.
 
 ### Adopting an existing post
 
@@ -917,6 +936,8 @@ every language the caller asked for, which is the request echoed back with an
 `ok` beside it. `written` is how many writes were *issued*; the two disagreeing
 is the signal, and it is the signal on the create path too: see the note below
 for what this route knows about WPML, and the one thing it still cannot see.
+On Polylang a translation is in `linked` only when it and the source name each
+other.
 
 The source's own language is not in `linked`. That is what `/content` reported
 under `placed` for this piece, and leaving it out makes an empty `linked`
@@ -930,7 +951,7 @@ the reason is prose and changes freely.
 | `bad_plan` | 400 | the body is not the shape it claims |
 | `contradictory_instructions` | 400 | `create_group` and a `trid` together |
 | `no_group_named` | 400 | neither of them |
-| `group_unknown` | 409 | WPML returned nothing usable for a post, which is not "in no group" |
+| `group_unknown` | 409 | the translation plugin returned nothing usable for a post, which is not "in no group" |
 | `already_grouped` | 409 | a post's group holds an element this plan does not name, so creating a group would detach it. A post alone in its own group is admitted: that is the state WPML leaves every post in |
 | `group_disagreement` | 409 | the site's group for a post is not the one named |
 | `language_disagreement` | 409 | the site serves a post in a different language from the one the plan calls it. The plan's code is what would be written, so this would change the language the site serves. On `/content`: the piece is on the site, but on no post the site holds in the asked language |
@@ -939,12 +960,13 @@ the reason is prose and changes freely.
 | `existing_post_type_out_of_scope` | 403 | this key's own piece is already on a post of a type this key does not name: on a `/content` repeat, a replacement or a slug change |
 | `link_post_type_out_of_scope` | 403 | a post the plan names is in a type this key does not name, or not one the connector works on for any key |
 | `source_group_unset` | 500 | the source was written and the site still puts it in no group, so there was no group for the translations to join. **The source was written**; the translations were not |
-| `source_group_unreadable` | 500 | the source was written and WPML then said nothing usable about it, so its group cannot be named. **The source was written**; the translations were not |
-| `wpml_unavailable` | 503 | nothing on this site implements the WPML hooks. The reply carries `wpml_version`, the WPML version the site reports, when it reports one: a record for support, never a reason for the refusal |
+| `source_group_unreadable` | 500 | WPML only: the source was written and WPML then said nothing usable about it, so its group cannot be named. **The source was written**; the translations were not |
+| `wpml_unavailable` | 503 | this site does not run exactly one of WPML and Polylang (link, adopt and release). The reply carries `wpml_version`, the WPML version the site reports, when it reports one: a record for support, never a reason for the refusal |
 | `bad_request` | 400 | the content body is not the shape it claims |
 | `status_not_allowed` | 403 | a `/content` status other than `draft` or `pending`: the connector puts nothing live, you publish in WordPress |
-| `capability_mismatch` | 409 | the declaration and the site disagree about WPML |
-| `unsupported_language` | 409 | this site has no active WPML language for the piece itself, or, with neither WPML nor Polylang, the piece is not in the site locale's language |
+| `polylang_language_not_default` | 409 | a Polylang site is declared monolingual and the piece is not in its default language; declare the site multilingual |
+| `capability_mismatch` | 409 | the declaration and the site disagree about the translation plugin, WPML and Polylang are both active, or Polylang does not translate the post type |
+| `unsupported_language` | 409 | this site has no active WPML or Polylang language for the piece itself, or, with neither WPML nor Polylang, the piece is not in the site locale's language |
 | `insert_failed` | 500 | WordPress refused the insert, or returned no id |
 | `bad_delete` | 400 | a delete without a non-blank `piece_id` or an integer `post_id` |
 | `delete_not_created` | 403 | a delete naming a post this connector did not create: adopted, copied from another post, or created before the creation record existed |

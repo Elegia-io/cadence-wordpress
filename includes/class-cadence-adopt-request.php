@@ -155,7 +155,13 @@ final class CadenceAdoptRequest {
         $claims = [self::claim_name_post($post_id), self::claim_name_piece($piece_id, $key_id)];
         $held = [];
         foreach ($claims as $name) {
-            if (!self::claim($name)) {
+            if (!self::claim($name, $key_id)) {
+                // THE POST CLAIM IS EVERY KEY'S, so only its own holder is told
+                // it is busy. The piece claim is per key: with the post claim
+                // held, its holder is this key.
+                if ($held === [] && self::claim_holder($name) !== $key_id && !self::mine_now($post_id, $key_id)) {
+                    return self::out_of_scope();
+                }
                 self::release_claims($held);
                 return self::refuse('adopt_busy', sprintf(
                     'another adoption holds post %d or this piece right now; nothing was written', $post_id));
@@ -168,6 +174,10 @@ final class CadenceAdoptRequest {
         // table itself for the same reason.
         wp_cache_delete($post_id, 'posts');
         wp_cache_delete($post_id, 'post_meta');
+        if (self::identified($post_id) && !self::mine($post_id, $key_id)) {
+            self::release_claims($held);
+            return self::out_of_scope();
+        }
         if (self::identified($post_id) || self::piece_elsewhere($piece_id, $post_id, $key_id)) {
             self::release_claims($held);
             return self::refuse('adopt_busy', sprintf(
@@ -713,6 +723,12 @@ final class CadenceAdoptRequest {
                 || self::adopted_by($post_id, $key_id));
     }
 
+    /** `mine`, read past this request's cache: another adopt may have just written. */
+    private static function mine_now(int $post_id, ?string $key_id): bool {
+        wp_cache_delete($post_id, 'post_meta');
+        return self::mine($post_id, $key_id);
+    }
+
     /** Whether the post's adoption record names this key. */
     private static function adopted_by(int $post_id, string $key_id): bool {
         $raw = get_post_meta($post_id, self::ADOPTED_META, true);
@@ -798,20 +814,20 @@ final class CadenceAdoptRequest {
      * `WP_Upgrader::create_lock` uses. `add_option` inserts with `ON DUPLICATE
      * KEY UPDATE`, so two callers would both succeed. A claim older than
      * `CLAIM_TTL` is from a request that died holding it, and is taken over.
+     * The value is the time, then the key that holds it.
      */
-    private static function claim(string $name, bool $retry = true): bool {
+    private static function claim(string $name, ?string $key_id, bool $retry = true): bool {
         global $wpdb;
         $got = $wpdb->query($wpdb->prepare(
             "INSERT IGNORE INTO `{$wpdb->options}` (`option_name`, `option_value`, `autoload`) VALUES (%s, %s, 'no')",
-            $name, (string) time()));
+            $name, time() . ' ' . $key_id));
         if ($got) {
             return true;
         }
         // THE TABLE, NOT `get_option`: a persistent object cache can hold this
         // name in `notoptions` from a read made before the claim was written,
         // and a crashed request's claim would then never be taken over.
-        $since = $wpdb->get_var($wpdb->prepare(
-            "SELECT `option_value` FROM `{$wpdb->options}` WHERE `option_name` = %s", $name));
+        $since = self::claim_value($name);
         if (!$retry || $since === null || (int) $since > time() - self::CLAIM_TTL) {
             return false;
         }
@@ -824,7 +840,19 @@ final class CadenceAdoptRequest {
         if ((int) $gone !== 1) {
             return false;
         }
-        return self::claim($name, false);
+        return self::claim($name, $key_id, false);
+    }
+
+    private static function claim_value(string $name): ?string {
+        global $wpdb;
+        return $wpdb->get_var($wpdb->prepare(
+            "SELECT `option_value` FROM `{$wpdb->options}` WHERE `option_name` = %s", $name));
+    }
+
+    /** The key holding a claim, or null when there is none to read. */
+    private static function claim_holder(string $name): ?string {
+        $held = strstr((string) self::claim_value($name), ' ');
+        return $held === false ? null : substr($held, 1);
     }
 
     private static function release_claims(array $names): void {

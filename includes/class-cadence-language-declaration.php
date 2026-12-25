@@ -199,8 +199,9 @@ final class CadenceLanguageDeclaration {
 
     /** `de` on `de_DE`, or `pt-br` on `pt_BR`; never another region or script. */
     private static function site_locale_is(string $language): bool {
-        $locale = strtolower(str_replace('_', '-', get_locale()));
-        return $language === $locale || $language === explode('-', $locale)[0];
+        // Two subtags at most: `_formal` and `_informal` name no language.
+        $parts = explode('-', strtolower(str_replace('_', '-', get_locale())));
+        return $language === $parts[0] || $language === implode('-', array_slice($parts, 0, 2));
     }
 
     /** Whether Polylang is here: it implements none of the WPML hooks `verify` asks about. */

@@ -471,7 +471,7 @@ final class CadenceContentRequest {
             // `false`: this advice is Polylang's; WPML's own types are not it.
             if (!$multilingual && CadenceLanguageDeclaration::untranslated($type, false)) {
                 $reason .= sprintf('; Polylang does not translate the post type %s, so enable it in '
-                    . 'Polylang\'s settings', $type);
+                    . 'Polylang\'s settings and set this post\'s language', $type);
             }
             $not_recorded = [[$fields['language'], $reason]];
         }

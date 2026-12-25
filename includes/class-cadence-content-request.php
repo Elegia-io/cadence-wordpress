@@ -240,8 +240,18 @@ final class CadenceContentRequest {
         if ($languages['ok'] !== true) {
             return ['ok' => false, 'code' => $languages['code'], 'reason' => $languages['reason']];
         }
-        // NOR ON A POLYLANG SITE IN ANY LANGUAGE BUT ITS DEFAULT, which is
-        // where Polylang would file the post whatever this request says.
+        // NOR IN A TYPE POLYLANG DOES NOT TRANSLATE, on a site declared
+        // multilingual: the post would hold no language to read back. Asked
+        // here because `verify` is not told the type.
+        if ($languages['multilingual'] && CadenceLanguages::backend() === CadenceLanguages::POLYLANG
+                && CadenceLanguageDeclaration::untranslated($fields['post_type'])) {
+            return ['ok' => false, 'code' => 'capability_mismatch', 'reason' => sprintf(
+                'Polylang does not translate the post type %s on this site, so the piece cannot be placed '
+                . 'as %s; enable that type in Polylang\'s settings under "Custom post types and '
+                . 'Taxonomies". Nothing was created', $fields['post_type'], $fields['language'])];
+        }
+        // NOR ON A POLYLANG SITE DECLARED MONOLINGUAL IN ANY LANGUAGE BUT ITS
+        // DEFAULT, which is where Polylang files a post nothing moves.
         $polylang = $languages['multilingual'] ? null
             : CadenceLanguageDeclaration::polylang_refusal($fields['language']);
         if ($polylang !== null) {
@@ -279,7 +289,7 @@ final class CadenceContentRequest {
             }
         }
         foreach ($existing === null ? $mine : [] as $id) {
-            if (CadenceLanguageDeclaration::untranslated((string) get_post_type($id), $multilingual)) {
+            if (CadenceLanguageDeclaration::untranslated((string) get_post_type($id))) {
                 $existing = $id;
                 break;
             }
@@ -327,13 +337,12 @@ final class CadenceContentRequest {
             // believes it is publishing something new, and the live article is
             // not this code's to overwrite on that belief.
             // NOTHING IS WRITTEN. This post already exists, and
-            // `CadenceLanguageDeclaration::record` would hand it a new trid,
-            // which WPML documents as dropping every translation relation the
-            // post has -- including ones a human made by hand. `$held` is what
+            // `CadenceLanguageDeclaration::record` would drop every translation
+            // relation the post has, on either plugin -- including ones a human
+            // made by hand. `$held` is what
             // the site said above: empty for an untranslated type.
             $answer = ['ok' => true, 'created' => false, 'post_id' => $existing,
-                       'report' => self::report($fields, $existing, $unsupported,
-                           $held, $multilingual)]
+                       'report' => self::report($fields, $existing, $unsupported, $held)]
                       + self::attested($attested);
             // WITH THE REVISION THE POST ACTUALLY HOLDS, which is how a caller
             // whose body no longer matches the site finds that out -- and how
@@ -426,7 +435,7 @@ final class CadenceContentRequest {
         // it does not need in order to publish.
         return array_merge(self::attested($attested), ['ok' => true, 'created' => true, 'post_id' => $id,
                              'report' => self::report($fields, $id, $unsupported,
-                                 self::placed($id, $element_type, $fields['language'], $multilingual, true), $multilingual)],
+                                 self::placed($id, $element_type, $fields['language'], $multilingual, true))],
                            CadenceRevision::answer($id));
     }
 
@@ -450,14 +459,14 @@ final class CadenceContentRequest {
      * `[$fields['language']]`, the request's own language handed back, which is
      * that same unearned report one field over: it agreed with the caller by
      * construction and could not disagree with the site. It now comes
-     * from `placed()`, which asks WPML.
+     * from `placed()`, which asks the translation plugin.
      *
      * @param array{piece_id: string, language: string} $fields
      * @param list<string> $unsupported
      * @param list<string> $placed The language the SITE holds, or empty.
      */
     private static function report(array $fields, int $post_id, array $unsupported,
-                                   array $placed, bool $multilingual): array {
+                                   array $placed): array {
         // A LANGUAGE THAT WAS ASKED FOR AND IS NOT HELD gets a row of its own,
         // distinct from an inactive one: the site has this language, the piece
         // simply is not in it. Without this an empty `placed` would carry no
@@ -468,8 +477,9 @@ final class CadenceContentRequest {
                 'this piece was created but the site does not hold it as %s, so it is not readable '
                 . 'as that language on this site', $fields['language']);
             $type = (string) get_post_type($post_id);
-            // `false`: this advice is Polylang's; WPML's own types are not it.
-            if (!$multilingual && CadenceLanguageDeclaration::untranslated($type, false)) {
+            // The advice is Polylang's; WPML's own types are not it.
+            if (CadenceLanguages::backend() === CadenceLanguages::POLYLANG
+                    && CadenceLanguageDeclaration::untranslated($type)) {
                 $reason .= sprintf('; Polylang does not translate the post type %s, so enable it in '
                     . 'Polylang\'s settings and set this post\'s language', $type);
             }
@@ -486,7 +496,7 @@ final class CadenceContentRequest {
             // served never reached the insert.
             'refused'  => array_merge(
                 array_map(static fn (string $code): array => [$code, sprintf(
-                    'this site has no active WPML language %s, so nothing was placed in it', $code
+                    'the language %s is not active on this site, so nothing was placed in it', $code
                 )], $unsupported),
                 $not_recorded
             ),
@@ -501,23 +511,24 @@ final class CadenceContentRequest {
      * check has already refused any language but the site locale's, so the
      * request's language is the site's answer there. It is NOT a fallback for a multilingual site
      * that fails to answer: that is the case this whole change exists to stop
-     * reporting as a success.
+     * reporting as a success. A site declared monolingual is only ever read,
+     * Polylang or not.
      *
+     * @param bool $multilingual what the request declares; `backend()` says
+     *        which plugin answers.
      * @param bool $record true on the create path, which writes the language;
      *        false on the repeat, which must only read -- see the call sites.
      * @return list<string>
      */
     private static function placed(int $post_id, string $element_type, string $language,
                                    bool $multilingual, bool $record): array {
-        if (!$multilingual && CadenceLanguageDeclaration::polylang()) {
-            return pll_get_post_language($post_id) === $language ? [$language] : [];
-        }
         if (!$multilingual) {
-            return [$language];
+            return CadenceLanguages::backend() === null
+                || CadenceLanguages::language_of($post_id, $element_type) === $language ? [$language] : [];
         }
         $held = $record
             ? CadenceLanguageDeclaration::record($post_id, $element_type, $language)
-            : CadenceLanguageDeclaration::stored_language($post_id, $element_type);
+            : CadenceLanguages::language_of($post_id, $element_type);
         return $held === null ? [] : [$held];
     }
 

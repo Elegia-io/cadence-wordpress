@@ -1033,7 +1033,9 @@ machine, only podman or docker.
 plugin header declares as its minimum, the PHPUnit suite on PHP 8.3, and
 `check-readme-version.py`, which refuses a tree whose `readme.txt` `Stable tag`
 and plugin-header `Version` disagree: the pair WordPress.org builds a release
-from against the number every install reports.
+from against the number every install reports. `tests/polylang/run.sh` runs the
+connector over HTTP on a throwaway WordPress with the free Polylang plugin,
+downloaded by version and SHA-256.
 
 ### How a release ships
 

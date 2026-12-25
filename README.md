@@ -37,7 +37,12 @@ This plugin exposes an endpoint that writes that relationship through WPML's own
   *Translate Everything Automatically* mode is on: switch it off first. On a
   Polylang site `/content` places only the default language (others are refused
   as `polylang_language_not_default`), and `placed` is what
-  `pll_get_post_language` answers for the post.
+  `pll_get_post_language` answers for the post. A custom post type must be
+  enabled for translation in Polylang's settings (it is not by default), or the
+  post is created with `placed: []`. With neither WPML nor Polylang, `/content`
+  places only the language of the site's locale (`de` on `de_DE`) and refuses
+  any other as `unsupported_language`, whatever other multilingual plugin is
+  active.
 
 ## Installing
 

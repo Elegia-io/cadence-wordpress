@@ -101,6 +101,14 @@ final class CadenceLanguageDeclaration {
                 return self::no('bad_request',
                     'a monolingual declaration names more than one language');
             }
+            // Another multilingual plugin, or none: nothing reads a post's
+            // language back, so the site's locale is all there is. Polylang has
+            // its own refusal, `polylang_refusal`.
+            if (!self::polylang() && !self::site_locale_is($language)) {
+                return self::no('unsupported_language', sprintf(
+                    'this site\'s locale is %s and nothing here can place a piece as %s, so nothing was created',
+                    get_locale(), $language));
+            }
             return ['ok' => true, 'unsupported' => [], 'multilingual' => false];
         }
 
@@ -187,6 +195,12 @@ final class CadenceLanguageDeclaration {
         }
         $code = $details->language_code;
         return is_string($code) && $code !== '' ? $code : null;
+    }
+
+    /** `de` on `de_DE`, or `pt-br` on `pt_BR`; never another region or script. */
+    private static function site_locale_is(string $language): bool {
+        $locale = strtolower(str_replace('_', '-', get_locale()));
+        return $language === $locale || $language === explode('-', $locale)[0];
     }
 
     /** Whether Polylang is here: it implements none of the WPML hooks `verify` asks about. */

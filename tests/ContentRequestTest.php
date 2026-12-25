@@ -94,6 +94,24 @@ final class ContentRequestTest extends TestCase {
         $r = $this->publish($this->body(['title' => 'And again'] + $one('it')));
         $this->assertFalse($r['created'] ?? null, $r['reason'] ?? '');
         $this->assertSame([], $r['report']['placed']);
+        $this->assertStringContainsString('enable it in Polylang', $r['report']['refused'][0][1]);
+    }
+
+    /** HARM: a piece published in the wrong language while the reply says it is right. */
+    public function test_without_wpml_or_polylang_only_the_locales_language_is_placed(): void {
+        WpStub::$wpml_reads = WpStub::$wpml_writes = false;
+        WpStub::$locale = 'de_DE_formal';
+        $one = static fn (string $lang): array => ['piece_id' => 'piece-' . $lang, 'language' => $lang,
+            'declared' => ['multilingual' => false, 'languages' => [$lang]]];
+
+        foreach (['en', 'de-ch'] as $lang) {
+            $r = $this->publish($this->body($one($lang)));
+            $this->assertSame('unsupported_language', $r['code'] ?? null, $lang);
+        }
+        $this->assertSame([], WpStub::$inserted);
+
+        $r = $this->publish($this->body($one('de')));
+        $this->assertSame(['de'], $r['report']['placed'] ?? null, $r['reason'] ?? '');
     }
 
     /** HARM: a retried publish puts the same article on the site twice. */

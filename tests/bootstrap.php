@@ -366,11 +366,15 @@ final class WpStub {
         self::$reads[$what] = (self::$reads[$what] ?? 0) + 1;
     }
 
+    /** What `get_locale()` answers. */
+    public static string $locale = 'en_US';
+
     /** What `is_ssl()` answers. */
     public static bool $ssl = true;
 
     public static function reset(): void {
         self::$ssl = true;
+        self::$locale = 'en_US';
         self::$trashed = [];
         self::$trash_fails = false;
         self::$home = 'https://example.test/';
@@ -822,6 +826,10 @@ function get_post_meta(int $post_id, string $key = '', bool $single = false) {
  * WPML's read filter. Returns null when the post is in no group, which is a
  * READING; a post this stub does not know returns false, which is not.
  */
+function get_locale(): string {
+    return WpStub::$locale;
+}
+
 function apply_filters(string $hook, $value, ...$args) {
     if (str_starts_with($hook, 'wpml_')) {
         WpStub::read('wpml');

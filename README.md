@@ -37,7 +37,13 @@ This plugin exposes an endpoint that writes that relationship through WPML's own
   *Translate Everything Automatically* mode is on: switch it off first. On a
   Polylang site `/content` places only the default language (others are refused
   as `polylang_language_not_default`), and `placed` is what
-  `pll_get_post_language` answers for the post.
+  `pll_get_post_language` answers for the post. A custom post type must be
+  enabled for translation in Polylang's settings (it is not by default), or the
+  post is created with `placed: []`; after enabling it, set that post's language
+  by hand. With neither WPML nor Polylang, `/content`
+  places only the language of the site's locale (`de` on `de_DE`) and refuses
+  any other as `unsupported_language`, whatever other multilingual plugin is
+  active.
 
 ## Installing
 
@@ -938,7 +944,7 @@ the reason is prose and changes freely.
 | `bad_request` | 400 | the content body is not the shape it claims |
 | `status_not_allowed` | 403 | a `/content` status other than `draft` or `pending`: the connector puts nothing live, you publish in WordPress |
 | `capability_mismatch` | 409 | the declaration and the site disagree about WPML |
-| `unsupported_language` | 409 | this site has no active WPML language for the piece itself |
+| `unsupported_language` | 409 | this site has no active WPML language for the piece itself, or, with neither WPML nor Polylang, the piece is not in the site locale's language |
 | `insert_failed` | 500 | WordPress refused the insert, or returned no id |
 | `bad_delete` | 400 | a delete without a non-blank `piece_id` or an integer `post_id` |
 | `delete_not_created` | 403 | a delete naming a post this connector did not create: adopted, copied from another post, or created before the creation record existed |

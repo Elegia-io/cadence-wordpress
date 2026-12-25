@@ -88,4 +88,30 @@ final class AdoptRequestTest extends TestCase {
         CadenceAdmin::handle_offer('edit.php', CadenceAdmin::WITHDRAW, [41]);
         $this->assertSame('adopt_repeat', self::adopt(self::body(['piece_id' => 'piece-3']), ['page'])['code'] ?? null);
     }
+
+    // CLIENT SEPARATION: busy on another key's in-flight adoption would tell this key about it.
+    public function test_a_post_claimed_by_another_key_is_out_of_scope_and_by_its_own_key_busy(): void {
+        foreach (['someoneelse00key' => 'adopt_post_out_of_scope', self::KEY => 'adopt_busy'] as $holder => $want) {
+            $this->setUp();
+            $second = null;
+            // The holder's second claim: it holds post 41 and has written no row yet.
+            WpStub::$on_claim = static function () use (&$second): void {
+                WpStub::$on_claim = static function () use (&$second): void {
+                    $second = self::adopt(self::body(['piece_id' => 'piece-second']));
+                };
+            };
+            $first = self::adopt(self::body(), ['post'], (string) $holder);
+            $this->assertTrue($first['ok'], $first['reason'] ?? '');
+            $this->assertSame($want, $second['code'] ?? '?', "claim held by $holder");
+
+            // The same pair, the holder finishing before the claim: the re-check under it.
+            $this->setUp();
+            WpStub::$on_claim = static function () use (&$first, $holder): void {
+                $first = self::adopt(self::body(), ['post'], (string) $holder);
+            };
+            $second = self::adopt(self::body(['piece_id' => 'piece-second']));
+            $this->assertTrue($first['ok'], $first['reason'] ?? '');
+            $this->assertSame($want, $second['code'] ?? '?', "post adopted by $holder");
+        }
+    }
 }

@@ -74,7 +74,7 @@ activate. `build-zip.py` builds this artifact: it needs no WordPress.org
 account and credits nobody. A site installed this way gets no update check; it
 is upgraded by uploading the next zip over it.
 
-All three endpoints are then live under `/wp-json/cadence/v1/`, and a settings
+All ten endpoints are then live under `/wp-json/cadence/v1/`, and a settings
 screen appears at **Settings → Cadence Connector**. Nothing else is added: no
 post types, no front-end output.
 
@@ -376,7 +376,7 @@ when the plan disagrees with what the site actually says.
 
 ## The endpoints
 
-There are three, and they do not overlap: one puts content on the site, one
+Three of them carry the content, and they do not overlap: one puts content on the site, one
 replaces what it put there, and one says which pieces of content are
 translations of each other.
 
@@ -464,7 +464,7 @@ second time.
 | `200` | it already existed | `created: false`, same `post_id`, and the post's current `revision` when the caller may edit that post |
 | `400` | the body is wrong, or names a post type this site does not register | `bad_request` |
 | `403` | the request was signed for another site (`publish_wrong_site`) or too long ago (`publish_expired`), the status is not `draft` or `pending` (`status_not_allowed`), the key does not reach this post type (`post_type_out_of_scope`), or already has this piece in a type it may not create in (`existing_post_type_out_of_scope`) | nothing was created |
-| `409` | the site disagrees: the declaration, or this piece's own language (`capability_mismatch`, `unsupported_language`), or the piece is on the site but not in that language (`language_disagreement`) | nothing was created |
+| `409` | the site disagrees: the declaration, or this piece's own language (`capability_mismatch`, `unsupported_language`, `polylang_language_not_default`), or the piece is on the site but not in that language (`language_disagreement`) | nothing was created |
 
 A successful answer reports **what the call did**, not merely that a row
 appeared:
@@ -830,7 +830,7 @@ status); any other post already carrying an identity refuses
 `post_already_identified`.
 
 **Undoing an adoption** is `/adopt/release`, which removes the same three
-rows and touches nothing else: no WPML relation is written or destroyed. It
+rows and touches nothing else: no translation relation is written or destroyed. It
 takes `post_id` and `piece_id`, both required and signed the same way as an
 adopt; `piece_id` must be the piece the post carries. Called through the API
 it reaches only a post the presenting key itself adopted: a post another key

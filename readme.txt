@@ -94,8 +94,8 @@ machine-translate each piece by itself. Switch the mode off in WPML first.
 == Changelog ==
 
 = 0.20.0 =
-* Polylang (free, 3.9 or later) is supported: a piece is published in every
-  enabled language, translations are linked, and reading, adopting, releasing
+* Polylang (free, 3.9 or later) is supported: a piece can be placed
+  as a draft in any enabled language, translations are linked, and reading, adopting, releasing
   and deleting work as they do with WPML. WPML and Polylang active together
   are refused.
 * With neither WPML nor Polylang, `/content` accepts only the language of the
@@ -279,7 +279,7 @@ machine-translate each piece by itself. Switch the mode off in WPML first.
 == Upgrade Notice ==
 
 = 0.20.0 =
-Adds Polylang. Without WPML or Polylang, a piece must now be in the site's language. Pages must be offered before adoption. Keys no longer work on post types without a title, editor or public view.
+Adds Polylang. Without WPML or Polylang, a piece must now be in the site's language. Pages must be offered before adoption. Keys no longer work on post types without a title, editor or public view. A retranslate needs InnoDB.
 
 = 0.19.0 =
 The site must answer over HTTPS, and the Cadence sending service must be on its matching release: each refuses the other's older requests. Upgrade both together.

@@ -630,7 +630,10 @@ final class CadenceLinkRequest {
             $group[$p['language_code']] = $p['post_id'];
         }
         pll_save_post_translations($group);
-        return self::answer($posts, $piece_id, $attested);
+        // COUNTED FROM THE SITE, not from the plan: Polylang attaches the posts
+        // one by one, and a link needs two.
+        $linked = count(self::linked($posts));
+        return ['written' => $linked === 0 ? 0 : $linked + 1] + self::answer($posts, $piece_id, $attested);
     }
 
     /**
@@ -713,7 +716,8 @@ final class CadenceLinkRequest {
      * cannot be read at all (`false`, or `null` for "in no group") links
      * nothing, and `written` beside an empty `linked` is the honest shape for
      * writes that went nowhere. Polylang has no group id to compare, so there a
-     * translation is linked when the source's own group names it.
+     * translation is linked when the source's group names it and its own group
+     * names the source.
      *
      * `placed` is empty here and always will be, for the mirror image of the
      * reason `linked` is empty on `/content`: this route associates posts that
@@ -738,11 +742,41 @@ final class CadenceLinkRequest {
         // when it placed that piece, so the two rows join on both fields; a
         // translation's id would be a different piece's, and picking one of
         // several would be arbitrary.
+        return [
+            'piece_id' => $piece_id,
+            'post_id'  => $source['post_id'],
+            'placed'   => [],
+            // The source's own language is deliberately NOT in here. It is
+            // what `/content` reported under `placed` for this piece, and
+            // leaving it out makes an empty `linked` unambiguous: nothing was
+            // associated, rather than "only the piece itself".
+            'linked'   => self::linked($posts),
+            // Nothing was refused per language. Every refusal this route has is
+            // total -- it returns `ok: false` and writes nothing -- so a report
+            // exists only where there is no refusal to list. Measured, not
+            // assumed empty.
+            'refused'  => [],
+        ];
+    }
+
+    /**
+     * The languages of the plan's translations that the site now holds in the
+     * source's group. See `report()`.
+     *
+     * @param list<array> $posts the validated plan, source first
+     * @return list<string>
+     */
+    private static function linked(array $posts): array {
+        $source = $posts[0];
         $linked = [];
         if (CadenceLanguages::backend() === CadenceLanguages::POLYLANG) {
-            $siblings = CadenceLanguages::siblings($source['post_id'], $source['element_type']) ?: [];
+            // BOTH ENDS ARE ASKED. Polylang writes the list of members once and
+            // then attaches each post to it, so a post that failed to attach is
+            // still on the list the source reads.
+            $named = CadenceLanguages::siblings($source['post_id'], $source['element_type']) ?: [];
             foreach (array_slice($posts, 1) as $p) {
-                if (in_array($p['post_id'], $siblings, true)) {
+                $back = CadenceLanguages::siblings($p['post_id'], $p['element_type']) ?: [];
+                if (in_array($p['post_id'], $named, true) && in_array($source['post_id'], $back, true)) {
                     $linked[] = $p['language_code'];
                 }
             }
@@ -753,22 +787,7 @@ final class CadenceLinkRequest {
                 }
             }
         }
-
-        return [
-            'piece_id' => $piece_id,
-            'post_id'  => $source['post_id'],
-            'placed'   => [],
-            // The source's own language is deliberately NOT in here. It is
-            // what `/content` reported under `placed` for this piece, and
-            // leaving it out makes an empty `linked` unambiguous: nothing was
-            // associated, rather than "only the piece itself".
-            'linked'   => $linked,
-            // Nothing was refused per language. Every refusal this route has is
-            // total -- it returns `ok: false` and writes nothing -- so a report
-            // exists only where there is no refusal to list. Measured, not
-            // assumed empty.
-            'refused'  => [],
-        ];
+        return $linked;
     }
 
     /**

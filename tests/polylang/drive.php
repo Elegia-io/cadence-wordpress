@@ -115,6 +115,7 @@ final class PolylangLane {
 
     private function link(): void {
         $done = $this->plan('a', $this->trio);
+        $this->same('written', 3, $done['written'] ?? $done);
         $this->same('linked', ['it', 'de'], $done['linked'] ?? $done);
         $this->grouped($this->trio);
     }
@@ -206,6 +207,24 @@ final class PolylangLane {
         $done = $this->send('a', '/content/delete', ['piece_id' => 'alone-it', 'post_id' => $alone]);
         $this->same('trashed', 'trash', $done['post_status'] ?? $done);
         $this->same('status', 'trash', get_post_status($alone));
+
+        // A type switched off in Polylang after its posts were linked keeps the links.
+        $notes = [];
+        foreach (['en', 'it', 'none'] as $name) {
+            $made = $this->publish('a', 'off-' . $name, 'en', ['post_type' => 'lane_note',
+                'declared' => ['multilingual' => false, 'languages' => ['en']]]);
+            $notes[$name] = (int) ($made['post_id'] ?? 0);
+        }
+        pll_set_post_language($notes['en'], 'en');
+        pll_set_post_language($notes['it'], 'it');
+        $linked = array_diff_key($notes, ['none' => 0]);
+        pll_save_post_translations($linked);
+        $this->grouped($linked);
+        $this->refused('delete_grouped',
+            $this->send('a', '/content/delete', ['piece_id' => 'off-it', 'post_id' => $notes['it']]));
+        $this->same('status of the linked note', 'draft', get_post_status($notes['it']));
+        $done = $this->send('a', '/content/delete', ['piece_id' => 'off-none', 'post_id' => $notes['none']]);
+        $this->same('note trashed', 'trash', $done['post_status'] ?? $done);
     }
 
     // ---- sending ---------------------------------------------------------

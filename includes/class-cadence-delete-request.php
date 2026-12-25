@@ -143,12 +143,14 @@ final class CadenceDeleteRequest {
         // ALONE IN ITS TRANSLATION GROUP, as `/adopt/release` asks: a trash-sync
         // bridge can trash a whole group with its draft, published posts
         // included. Asked only of a multilingual site; a silent plugin refuses,
-        // and so do two at once. A type Polylang does not translate has no
-        // group to ask about.
+        // and so do two at once. On Polylang a post with no language, of a type
+        // it does not translate, has no group to ask about. The type alone does
+        // not settle it: switched off later, its posts keep their links.
         $backend = CadenceLanguages::backend();
         $type = (string) get_post_type($post_id);
         if (($backend !== null || has_filter('wpml_element_language_details'))
-                && !($backend === CadenceLanguages::POLYLANG && CadenceLanguageDeclaration::untranslated($type))) {
+                && !($backend === CadenceLanguages::POLYLANG && CadenceLanguageDeclaration::untranslated($type)
+                    && CadenceLanguages::language_of($post_id, 'post_' . $type) === null)) {
             $outside = CadenceLanguages::siblings($post_id, 'post_' . $type);
             if ($outside === false) {
                 return self::refuse('group_unknown', sprintf(

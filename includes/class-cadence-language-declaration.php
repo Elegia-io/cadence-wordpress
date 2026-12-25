@@ -174,7 +174,9 @@ final class CadenceLanguageDeclaration {
             if (!self::untranslated((string) get_post_type($post_id))
                     && CadenceLanguages::language_of($post_id, $element_type) !== $language) {
                 pll_set_post_language($post_id, $language);
-                self::translate_default_category($post_id, $language);
+                if (CadenceLanguages::language_of($post_id, $element_type) === $language) {
+                    self::translate_default_category($post_id, $language);
+                }
             }
             return CadenceLanguages::language_of($post_id, $element_type);
         }

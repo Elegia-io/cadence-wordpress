@@ -84,5 +84,8 @@ final class AdoptRequestTest extends TestCase {
         CadenceAdmin::handle_offer('edit.php', CadenceAdmin::OFFER, [41]);
         $r = self::adopt(self::body(['piece_id' => 'piece-3']), ['page']);
         $this->assertTrue($r['ok'], $r['reason'] ?? '');
+        // WRONG CORE RESULT: a retry after a lost reply must not be told that its own page was never adopted.
+        CadenceAdmin::handle_offer('edit.php', CadenceAdmin::WITHDRAW, [41]);
+        $this->assertSame('adopt_repeat', self::adopt(self::body(['piece_id' => 'piece-3']), ['page'])['code'] ?? null);
     }
 }

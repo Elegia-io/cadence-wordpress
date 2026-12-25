@@ -746,8 +746,8 @@ final class CadenceKey {
      * @return list<array{kid: string, pk: string, added: int}>
      */
     public static function verify_keys(string $id): array {
-        $keys = self::records();
-        $stored = $keys[$id]['verify'] ?? null;
+        $record = self::records()[$id] ?? null;
+        $stored = is_array($record) ? ($record['verify'] ?? null) : null;
         if (!is_array($stored) || !array_is_list($stored)) {
             return [];
         }
@@ -777,8 +777,8 @@ final class CadenceKey {
      * @return array{set_at: int, by_user: int|null, expires_at: int}|null
      */
     public static function unsigned_ok(string $id): ?array {
-        $keys = self::records();
-        $flag = $keys[$id]['unsigned_ok'] ?? null;
+        $record = self::records()[$id] ?? null;
+        $flag = is_array($record) ? ($record['unsigned_ok'] ?? null) : null;
         if (!is_array($flag) || !isset($flag['set_at'])) {
             return null;
         }

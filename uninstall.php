@@ -1,9 +1,10 @@
 <?php
 /**
  * Deleting the plugin removes the options and transients it wrote: the
- * connector keys and the ledgers, and nothing else (issue 48).
+ * connector keys and the ledgers. It also withdraws every offer of a page, which
+ * a key issued after a reinstall could otherwise use. Nothing else (issue 48).
  *
- * THE `_cadence_*` POST META STAYS. It records which piece a post came from and
+ * THE OTHER `_cadence_*` POST META STAYS. It records which piece a post came from and
  * which key made it, on posts that stay.
  *
  * EVERY NAME IS MATCHED WHOLE. A prefix would also take another plugin's
@@ -24,6 +25,7 @@ function cadence_connector_uninstall_site(): void {
     foreach (preg_grep($ours, $names) as $name) {
         delete_option($name);
     }
+    delete_post_meta_by_key('_cadence_offered');
 }
 
 if (is_multisite()) {

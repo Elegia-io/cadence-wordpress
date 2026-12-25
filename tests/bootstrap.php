@@ -1185,6 +1185,14 @@ function delete_post_meta(int $post_id, string $key, $value = ''): bool {
     return $had;
 }
 
+function delete_post_meta_by_key(string $key): bool {
+    $had = false;
+    foreach (array_keys(WpStub::$meta) as $post_id) {
+        $had = delete_post_meta($post_id, $key) || $had;
+    }
+    return $had;
+}
+
 function wp_json_encode($data, int $options = 0, int $depth = 512) {
     return json_encode($data, $options, $depth);
 }

@@ -175,9 +175,13 @@ final class CadenceAdoptRequest {
                 . 'nothing was written', $post_id));
         }
         // Rows 7 to 10 again, on a fresh read: the post's type, status,
-        // password or offer may have changed since they were checked.
+        // password or offer may have changed since they were checked. The
+        // line above cached the meta again, so it is dropped again.
+        wp_cache_delete($post_id, 'post_meta');
+        // `admits` does not ask the offer of a post that carries rows, so one
+        // that gained them since the line above is refused here.
         $fresh = self::admits($post_id, $post_types, $key_id);
-        if ($fresh === null) {
+        if ($fresh === null || self::identified($post_id)) {
             self::release_claims($held);
             return self::out_of_scope();
         }
@@ -630,7 +634,7 @@ final class CadenceAdoptRequest {
      *   which is stricter than the other routes and is what adopt requires;
      * - ROW 9: its status is in the allow-list, and it has no password;
      * - ROW 10: if its type is hierarchical, as `page` is, an administrator
-     *   has offered this post (`offered`);
+     *   has offered this post (`offered`), unless this key already holds it;
      * - ROW 11: it carries no Cadence row, or only this key's.
      *
      * The refusal is `adopt_post_out_of_scope` for every one of them, with
@@ -652,10 +656,13 @@ final class CadenceAdoptRequest {
                 || $post->post_password !== '') {
             return null;
         }
-        if (is_post_type_hierarchical($post->post_type) && !self::offered($post_id)) {
-            return null;
+        // A POST THAT CARRIES A CADENCE ROW IS NEVER WRITTEN AGAIN, so the offer
+        // is not asked of it: this key's own answers as a repeat, or as already
+        // identified, after its offer is withdrawn too.
+        if (self::identified($post_id)) {
+            return self::mine($post_id, $key_id) ? $post : null;
         }
-        if (self::identified($post_id) && !self::mine($post_id, $key_id)) {
+        if (is_post_type_hierarchical($post->post_type) && !self::offered($post_id)) {
             return null;
         }
         return $post;

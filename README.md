@@ -79,9 +79,10 @@ private update server is then built as a reviewed security change.
 
 Deleting it from wp-admin removes what it keeps in the options table: the
 connector keys, the adoption claims, the spent-confirmation ledger and its
-short-lived notices, on every site of a network. Deactivating removes nothing.
+short-lived notices, on every site of a network. It also withdraws every page
+offered to Cadence. Deactivating removes nothing.
 
-The `_cadence_*` post meta stays: it records which piece a post came from and
+The other `_cadence_*` post meta stays: it records which piece a post came from and
 which key made it, on posts that stay. A key issued after a reinstall has a new
 id, so it cannot replace, link or delete a post an earlier key made. An adopted
 post can be released with **"Release from Cadence"** and adopted again.
@@ -183,7 +184,7 @@ Four capabilities exist, and a key carries only the ones it was issued for:
 | `content.publish` | `POST /content`, `POST /content/delete` | the post types named on the key; to delete: a draft **this key** created through `/content` |
 | `content.replace` | `POST /content/replace` | the posts **this key** created, and the ones that predate the stamp, in the post types named on the key, carrying the `piece_id` named |
 | `translation.link` | `POST /translation-group` | the posts **this key** created, and the ones that predate the stamp, in the post types named on the key |
-| `content.adopt` | `POST /adopt`, `POST /adopt/preview`, `POST /adopt/release`, `POST /adopt/release/preview` | to adopt: a post this connector did not create, in a post type named on the key; to release: a post **this key** adopted |
+| `content.adopt` | `POST /adopt`, `POST /adopt/preview`, `POST /adopt/release`, `POST /adopt/release/preview` | to adopt: a post this connector did not create, in a post type named on the key, and, for `page` and other hierarchical types, only one an administrator has offered; to release: a post **this key** adopted |
 
 `content.publish` and `content.replace` are separate on purpose: a key that may
 create must not silently also be able to overwrite. A pipeline that both

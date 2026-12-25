@@ -794,6 +794,11 @@ function is_post_type_viewable(string $type): bool {
 }
 
 /** Single-value meta, including WordPress's own answer for meta that is not there. */
+/** Core registers `page` as hierarchical and `post` as flat. */
+function is_post_type_hierarchical(string $type): bool {
+    return $type === 'page';
+}
+
 function get_post_meta(int $post_id, string $key = '', bool $single = false) {
     WpStub::read('get_post_meta');
     [$meta, $rows] = [WpStub::$meta, WpStub::$meta_rows];
@@ -1176,6 +1181,14 @@ function delete_post_meta(int $post_id, string $key, $value = ''): bool {
     unset(WpStub::$meta[$post_id][$key], WpStub::$meta_rows[$post_id][$key]);
     if ($had) {
         WpStub::$meta_deleted[] = [$post_id, $key];
+    }
+    return $had;
+}
+
+function delete_post_meta_by_key(string $key): bool {
+    $had = false;
+    foreach (array_keys(WpStub::$meta) as $post_id) {
+        $had = delete_post_meta($post_id, $key) || $had;
     }
     return $had;
 }

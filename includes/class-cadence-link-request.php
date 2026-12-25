@@ -378,11 +378,9 @@ final class CadenceLinkRequest {
             // AND THE POST IS A CONTENT TYPE THIS KEY REACHES, IN ONE CHECK
             // WITH ONE MESSAGE -- the identical guard on `/content/replace`,
             // for the identical reason. `CadenceKey::is_content_type` refuses
-            // a revision or an attachment whatever the scope, and, only when
-            // the scope is null (wide), a registered type that is not
-            // publicly viewable; the explicit scope-list membership below is
-            // the other half. Merged rather than split into two refusals with
-            // two sentences: a caller could otherwise tell "this type is
+            // a type that is not content whatever the scope; the explicit
+            // scope-list membership below is the other half. Merged rather than
+            // split into two refusals with two sentences: a caller could otherwise tell "this type is
             // never content" apart from "this key was never scoped to it",
             // and neither is the site's to disclose. `$type === false` is an
             // absent post, not a type question, and falls through unchanged
@@ -395,16 +393,13 @@ final class CadenceLinkRequest {
                 // caller's to know -- and never the type the post is in, which
                 // is the site's: neither sentence below names it, so each is
                 // ONE FIXED STRING per key configuration and nothing about the
-                // refusal varies with what type the post actually is. The
-                // null branch states the fix: naming the type explicitly on
-                // the key's scope is what admits a type that is not publicly
-                // viewable.
+                // refusal varies with what type the post actually is.
                 return ['ok' => false, 'code' => 'link_post_type_out_of_scope', 'reason' => $post_types !== null
                     ? sprintf('post %d is of a type this key does not reach; this key is scoped to '
                         . '%s, and nothing was linked', $p['post_id'], implode(', ', $post_types))
-                    : sprintf('post %d is of a type this key does not reach; naming that type on the '
-                        . 'key\'s own post-type scope would allow it, and nothing was linked',
-                        $p['post_id'])];
+                    : sprintf('post %d is of a type this connector does not work on: it links only a type '
+                        . 'the site shows publicly and that has a title and an editor, whatever types the '
+                        . 'key names; nothing was linked', $p['post_id'])];
             }
         }
 

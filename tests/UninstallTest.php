@@ -14,7 +14,8 @@ final class UninstallTest extends TestCase {
         $theirs = ['cadence_theme_color', 'cadence_connector_keys_backup', 'cadence_adopt_post_notes',
                    'cadence_spent_total', '_transient_cadence_connector_feed', 'blogname'];
         WpStub::$options = array_fill_keys([...$ours, ...$theirs], '1');
-        WpStub::$meta = [12 => [CadenceContentRequest::META => 'piece-1']];
+        // The offer is a live permission: left behind, a later key could use it.
+        WpStub::$meta = [12 => [CadenceContentRequest::META => 'piece-1', CadenceAdoptRequest::OFFERED_META => '12']];
 
         define('WP_UNINSTALL_PLUGIN', 'cadence-connector/cadence-connector.php');
         require __DIR__ . '/../uninstall.php';

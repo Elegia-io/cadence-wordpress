@@ -61,4 +61,31 @@ final class AdoptRequestTest extends TestCase {
         $this->assertSame([], array_filter(array_keys(WpStub::$options),
             static fn ($k) => str_starts_with($k, 'cadence_adopt_')), 'a claim was left behind');
     }
+
+    // PERMISSIONS: a page is adopted only on an administrator's own offer, which a copy of the page does not carry.
+    public function test_a_page_is_adopted_only_while_an_administrator_offers_it(): void {
+        $refused = static fn (array $r): bool => $r['ok'] === false && $r['code'] === 'adopt_post_out_of_scope';
+        self::post(41, ['type' => 'page']);
+        self::post(42, ['type' => 'page']);
+        try {
+            CadenceAdmin::handle_offer('edit.php', CadenceAdmin::OFFER, [41]);
+            $this->fail('a user without manage_options offered a page');
+        } catch (CadenceTestDied $e) {
+        }
+        $this->assertTrue($refused(self::adopt(self::body(), ['page'])));
+
+        WpStub::$capabilities['manage_options'] = [null];
+        CadenceAdmin::handle_offer('edit.php', CadenceAdmin::OFFER, [41]);
+        WpStub::$meta[42] = WpStub::$meta[41];
+        $this->assertTrue($refused(self::adopt(self::body(['post_id' => 42]), ['page'])), 'a copied offer counted');
+        CadenceAdmin::handle_offer('edit.php', CadenceAdmin::WITHDRAW, [41]);
+        $this->assertTrue($refused(self::adopt(self::body(['piece_id' => 'piece-2']), ['page'])));
+
+        CadenceAdmin::handle_offer('edit.php', CadenceAdmin::OFFER, [41]);
+        $r = self::adopt(self::body(['piece_id' => 'piece-3']), ['page']);
+        $this->assertTrue($r['ok'], $r['reason'] ?? '');
+        // WRONG CORE RESULT: a retry after a lost reply must not be told that its own page was never adopted.
+        CadenceAdmin::handle_offer('edit.php', CadenceAdmin::WITHDRAW, [41]);
+        $this->assertSame('adopt_repeat', self::adopt(self::body(['piece_id' => 'piece-3']), ['page'])['code'] ?? null);
+    }
 }

@@ -35,6 +35,14 @@ final class CadenceAdoptRequest {
     /** The audit record: which key adopted the post, when, and what it was before. */
     public const ADOPTED_META = '_cadence_adopted';
 
+    /**
+     * An administrator's offer of a page for adoption. The value is the post's
+     * own id, so a post that copied the row from another is not offered. Only
+     * `set_offer` writes it, from wp-admin: no route does, and it is not
+     * registered for core's REST API, which leaves protected meta out.
+     */
+    public const OFFERED_META = '_cadence_offered';
+
     /** Every code `run` and `preview` can refuse with, in the order they are checked. */
     public const REFUSAL_CODES = [
         'bad_adoption',
@@ -82,7 +90,8 @@ final class CadenceAdoptRequest {
     /** The one sentence `adopt_post_out_of_scope` carries. It names no id. */
     public const OUT_OF_SCOPE_REASON =
         'the post is not one this key may adopt: it is absent, of a type or in a state this key may not '
-        . 'adopt, one of the site\'s own pages, or already another key\'s; nothing was written';
+        . 'adopt, a page (or a post of another hierarchical type) that no administrator has offered to '
+        . 'Cadence in wp-admin, or already another key\'s; nothing was written';
 
     /** The one sentence a key's release carries for a post it did not adopt. It names no id. */
     public const NOT_ADOPTED_REASON =
@@ -94,9 +103,6 @@ final class CadenceAdoptRequest {
      * and any status a plugin registers.
      */
     public const STATUSES = ['publish', 'draft', 'pending', 'future', 'private'];
-
-    /** The options naming the site's own pages, which nothing here reaches. */
-    public const SITE_PAGES = ['page_on_front', 'page_for_posts', 'wp_page_for_privacy_policy'];
 
     /** How far `issued_at` may be from this site's clock, either way, in seconds. */
     public const WINDOW = 300;
@@ -168,10 +174,14 @@ final class CadenceAdoptRequest {
                 'another adoption reached post %d or this piece while this one was being checked; '
                 . 'nothing was written', $post_id));
         }
-        // Rows 7 to 9 again, on a fresh read: the post's type, status or
-        // password may have changed since they were checked.
+        // Rows 7 to 10 again, on a fresh read: the post's type, status,
+        // password or offer may have changed since they were checked. The
+        // line above cached the meta again, so it is dropped again.
+        wp_cache_delete($post_id, 'post_meta');
+        // `admits` does not ask the offer of a post that carries rows, so one
+        // that gained them since the line above is refused here.
         $fresh = self::admits($post_id, $post_types, $key_id);
-        if ($fresh === null) {
+        if ($fresh === null || self::identified($post_id)) {
             self::release_claims($held);
             return self::out_of_scope();
         }
@@ -623,7 +633,8 @@ final class CadenceAdoptRequest {
      *   scope asks `is_content_type` for viewability whatever the key names,
      *   which is stricter than the other routes and is what adopt requires;
      * - ROW 9: its status is in the allow-list, and it has no password;
-     * - ROW 10: it is not one of the site's own pages, compared as ints;
+     * - ROW 10: if its type is hierarchical, as `page` is, an administrator
+     *   has offered this post (`offered`), unless this key already holds it;
      * - ROW 11: it carries no Cadence row, or only this key's.
      *
      * The refusal is `adopt_post_out_of_scope` for every one of them, with
@@ -645,15 +656,44 @@ final class CadenceAdoptRequest {
                 || $post->post_password !== '') {
             return null;
         }
-        foreach (self::SITE_PAGES as $option) {
-            if ((int) get_option($option) === $post_id) {
-                return null;
-            }
+        // A POST THAT CARRIES A CADENCE ROW IS NEVER WRITTEN AGAIN, so the offer
+        // is not asked of it: this key's own answers as a repeat, or as already
+        // identified, after its offer is withdrawn too.
+        if (self::identified($post_id)) {
+            return self::mine($post_id, $key_id) ? $post : null;
         }
-        if (self::identified($post_id) && !self::mine($post_id, $key_id)) {
+        if (is_post_type_hierarchical($post->post_type) && !self::offered($post_id)) {
             return null;
         }
         return $post;
+    }
+
+    /** Whether posts of this type are adopted only once an administrator offers them. */
+    public static function needs_offer(string $type): bool {
+        return is_post_type_hierarchical($type) && CadenceKey::is_content_type($type, null);
+    }
+
+    /** Whether an administrator has offered this post for adoption. */
+    public static function offered(int $post_id): bool {
+        return get_post_meta($post_id, self::OFFERED_META, true) === (string) $post_id;
+    }
+
+    /**
+     * Offer a post for adoption, or withdraw the offer. The caller has shown
+     * `manage_options`. True when the post now stands as asked. A post whose
+     * type needs no offer is left alone. Withdrawing does not undo an adoption.
+     */
+    public static function set_offer(int $post_id, bool $offer): bool {
+        $post = get_post($post_id);
+        if (!$post instanceof WP_Post || !self::needs_offer($post->post_type)) {
+            return false;
+        }
+        if ($offer) {
+            update_post_meta($post_id, self::OFFERED_META, (string) $post_id);
+        } else {
+            delete_post_meta($post_id, self::OFFERED_META);
+        }
+        return self::offered($post_id) === $offer;
     }
 
     /** @return array{ok: false, code: string, reason: string} */

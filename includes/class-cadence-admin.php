@@ -51,7 +51,11 @@ final class CadenceAdmin {
     /** The "Release from Cadence" row action's admin-post action, and its nonce's prefix. */
     public const RELEASE_ACTION = 'cadence_connector_release';
 
-    /** Where the outcome of a release waits for the redirect to land, per user. */
+    /** The bulk actions on the list screen of a type whose posts are adopted only once offered. */
+    public const OFFER = 'cadence_offer';
+    public const WITHDRAW = 'cadence_withdraw_offer';
+
+    /** Where the outcome of a release, or of an offer, waits for the redirect to land, per user. */
     private const RELEASE_NOTICE = 'cadence_connector_released_';
 
     public static function boot(): void {
@@ -62,6 +66,64 @@ final class CadenceAdmin {
         add_action('admin_post_' . self::RELEASE_ACTION, [self::class, 'handle_release']);
         add_action('admin_notices', [self::class, 'release_notice']);
         add_action('add_meta_boxes', [self::class, 'history_box'], 10, 2);
+        add_action('admin_init', [self::class, 'offer_hooks']);
+        add_filter('display_post_states', [self::class, 'offer_state'], 10, 2);
+    }
+
+    /** The bulk actions, on each list screen that needs them. On `admin_init`, once every type is registered. */
+    public static function offer_hooks(): void {
+        foreach (get_post_types() as $type) {
+            if (CadenceAdoptRequest::needs_offer($type)) {
+                add_filter('bulk_actions-edit-' . $type, [self::class, 'offer_actions']);
+                add_filter('handle_bulk_actions-edit-' . $type, [self::class, 'handle_offer'], 10, 3);
+            }
+        }
+    }
+
+    public static function offer_actions(array $actions): array {
+        if (current_user_can('manage_options')) {
+            $actions[self::OFFER]    = __('Offer to Cadence', 'cadence-connector');
+            $actions[self::WITHDRAW] = __('Withdraw offer to Cadence', 'cadence-connector');
+        }
+        return $actions;
+    }
+
+    /**
+     * WordPress has checked the list screen's nonce before it asks this filter,
+     * and asks it of any user who may edit posts of the type: `manage_options`
+     * is asked here, whatever the menu showed.
+     */
+    public static function handle_offer($redirect, $action, $post_ids) {
+        if ($action !== self::OFFER && $action !== self::WITHDRAW) {
+            return $redirect;
+        }
+        if (!current_user_can('manage_options')) {
+            wp_die('You do not have permission to offer posts to Cadence.', '', ['response' => 403]);
+        }
+        $offer = $action === self::OFFER;
+        $done = 0;
+        foreach ((array) $post_ids as $post_id) {
+            $done += CadenceAdoptRequest::set_offer((int) $post_id, $offer) ? 1 : 0;
+        }
+        $message = $offer
+            /* translators: 1: how many posts were offered, 2: how many were selected. */
+            ? __('Offered to Cadence: %1$d of %2$d selected.', 'cadence-connector')
+            /* translators: 1: how many posts are no longer offered, 2: how many were selected. */
+            : __('No longer offered to Cadence: %1$d of %2$d selected. A post Cadence has already adopted stays adopted until you release it.', 'cadence-connector');
+        $selected = count((array) $post_ids);
+        set_transient(self::RELEASE_NOTICE . get_current_user_id(),
+                      ['ok' => $done === $selected, 'message' => sprintf($message, $done, $selected)],
+                      self::STASH_TTL);
+        return $redirect;
+    }
+
+    /** "Offered to Cadence", beside the title on the list screen. */
+    public static function offer_state($states, $post) {
+        if ($post instanceof WP_Post && CadenceAdoptRequest::needs_offer($post->post_type)
+                && CadenceAdoptRequest::offered($post->ID)) {
+            $states['cadence_offered'] = __('Offered to Cadence', 'cadence-connector');
+        }
+        return $states;
     }
 
     /**
@@ -157,7 +219,7 @@ final class CadenceAdmin {
         exit;
     }
 
-    /** The outcome of the last release, once, as an admin notice. */
+    /** The outcome of the last release or offer, once, as an admin notice. */
     public static function release_notice(): void {
         if (!current_user_can('manage_options')) {
             return;
@@ -319,7 +381,8 @@ final class CadenceAdmin {
             // `CadenceKey::all()`; cast it back before it reaches a function
             // typed `string $id`, or a key like `1234567890123456` fatals here.
             $warn_id = (string) $warn_id;
-            $flag = CadenceKey::unsigned_ok($warn_id);
+            // A malformed record authorises nothing, signed or not.
+            $flag = isset($warn_record['malformed']) ? null : CadenceKey::unsigned_ok($warn_id);
             if ($flag === null) {
                 continue;
             }
@@ -343,6 +406,19 @@ final class CadenceAdmin {
         foreach (CadenceKey::all() as $id => $record) {
             // Same all-digit-id cast as above.
             $id = (string) $id;
+            // A RECORD THIS SITE CANNOT READ is refused at every use. It is
+            // listed so that a human can see it and revoke it.
+            if (isset($record['malformed'])) {
+                echo '<tr><td>' . esc_html($record['label']) . '</td><td><code>' . esc_html($id) . '</code></td>'
+                    . '<td colspan="4"><em>malformed: its stored ' . esc_html($record['malformed'])
+                    . ' cannot be read, so every request with this key is refused. Revoke it and issue a new one.</em></td>'
+                    . '<td>' . ($record['revoked_at'] === null ? 'malformed' : 'revoked') . '</td><td>';
+                if ($record['revoked_at'] === null) {
+                    self::form(['do' => 'revoke', 'id' => $id], 'Revoke');
+                }
+                echo '</td></tr>';
+                continue;
+            }
             echo '<tr><td>' . esc_html((string) $record['label']) . '</td>'
                 . '<td><code>' . esc_html($id) . '</code></td>'
                 . '<td>' . esc_html(implode(', ', $record['caps'])) . '</td>'
@@ -432,7 +508,7 @@ final class CadenceAdmin {
      * name it, remove the retiring one.
      */
     private static function attestation_forms(): void {
-        $keys = CadenceKey::all();
+        $keys = array_filter(CadenceKey::all(), static fn (array $record): bool => !isset($record['malformed']));
         if ($keys === []) {
             return;
         }

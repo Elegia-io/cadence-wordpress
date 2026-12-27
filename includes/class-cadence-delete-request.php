@@ -39,6 +39,8 @@ final class CadenceDeleteRequest {
         'existing_post_type_out_of_scope',
         'delete_wrong_site',
         'delete_expired',
+        CadenceAttestation::SPENT_CODE,
+        'spend_failed',
         'delete_not_created',
         'delete_trash_disabled',
         'group_unknown',
@@ -89,23 +91,28 @@ final class CadenceDeleteRequest {
             return self::refuse('delete_wrong_site', 'the request was signed for another site; nothing was deleted');
         }
         $at = CadenceAdoptRequest::issued_at($fields['issued_at']);
-        if ($at === null || abs(time() - $at) > CadenceAdoptRequest::WINDOW) {
+        $now = time();
+        if ($at === null || abs($now - $at) > CadenceAdoptRequest::WINDOW) {
             return self::refuse('delete_expired', sprintf(
                 'issued_at is not a UTC ISO-8601 time within %d seconds of this site\'s clock; nothing was deleted',
                 CadenceAdoptRequest::WINDOW));
+        }
+        $spent = CadenceAttestation::spend('/content/delete', $fields, $now);
+        if ($spent !== null) {
+            return $spent;
         }
         $post_id = $fields['post_id'];
         // Not here, not a connector piece, or another key's: one code, one sentence.
         if (!CadenceReplaceRequest::admits($post_id, $post_types, $key_id)) {
             return ['ok' => false, 'code' => 'post_out_of_scope', 'reason' =>
-                    'the post_id does not name a post this key published or adopted; nothing was deleted'];
+                    'the post_id does not name a post this key created or adopted; nothing was deleted'];
         }
         // THIS KEY'S STAMP, EXACTLY: no null-identity path here. A post that
         // lost or never got its key stamp is no key's to delete.
         if (!is_string($key_id) || trim($key_id) === ''
                 || get_post_meta($post_id, CadenceContentRequest::KEY_META, true) !== $key_id) {
             return ['ok' => false, 'code' => 'post_out_of_scope', 'reason' =>
-                    'the post_id does not name a post this key published or adopted; nothing was deleted'];
+                    'the post_id does not name a post this key created or adopted; nothing was deleted'];
         }
         if (get_post_meta($post_id, CadenceContentRequest::META, true) !== $fields['piece_id']) {
             return self::refuse('identifier_mismatch', sprintf(
@@ -113,7 +120,7 @@ final class CadenceDeleteRequest {
         }
         if ($post_types !== null && !in_array(get_post_type($post_id), $post_types, true)) {
             return self::refuse('existing_post_type_out_of_scope', sprintf(
-                'post %d is of a type this key does not publish into; this key publishes into %s, '
+                'post %d is of a type this key does not create in; this key creates in %s, '
                 . 'and nothing was deleted', $post_id, implode(', ', $post_types)));
         }
         // THE CREATION RECORD, which only `/content`'s insert writes. An adopted
@@ -135,22 +142,25 @@ final class CadenceDeleteRequest {
         }
         // ALONE IN ITS TRANSLATION GROUP, as `/adopt/release` asks: a trash-sync
         // bridge can trash a whole group with its draft, published posts
-        // included. Asked only of a multilingual site; a silent WPML refuses.
-        if (has_filter('wpml_element_language_details')) {
-            $element_type = 'post_' . get_post_type($post_id);
-            $trid = CadenceLinkRequest::current_trid($post_id, $element_type);
-            $outside = $trid === null ? []
-                : ($trid === false ? false
-                    : CadenceLinkRequest::members_outside_plan($trid, $element_type, [['post_id' => $post_id]]));
+        // included. Asked only of a multilingual site; a silent plugin refuses,
+        // and so do two at once. On Polylang a post with no language, of a type
+        // it does not translate, has no group to ask about. The type alone does
+        // not settle it: switched off later, its posts keep their links.
+        $backend = CadenceLanguages::backend();
+        $type = (string) get_post_type($post_id);
+        if (($backend !== null || has_filter('wpml_element_language_details'))
+                && !($backend === CadenceLanguages::POLYLANG && CadenceLanguageDeclaration::untranslated($type)
+                    && CadenceLanguages::language_of($post_id, 'post_' . $type) === null)) {
+            $outside = CadenceLanguages::siblings($post_id, 'post_' . $type);
             if ($outside === false) {
                 return self::refuse('group_unknown', sprintf(
-                    'WPML would not say which posts share post %d\'s translation group; nothing was deleted',
+                    'the site\'s translation plugin would not say which posts share post %d\'s translation group; nothing was deleted',
                     $post_id));
             }
             if ($outside !== []) {
                 return self::refuse('delete_grouped', sprintf(
                     'post %d has translations (%s); trashing it could trash them too, so nothing was deleted',
-                    $post_id, implode(', ', $outside)));
+                    $post_id, CadenceReadRequest::name_posts($outside, $post_types, $key_id)));
             }
         }
 
@@ -163,12 +173,12 @@ final class CadenceDeleteRequest {
             $row = $wpdb->get_row($wpdb->prepare(
                 "SELECT post_status FROM {$wpdb->posts} WHERE ID = %d FOR UPDATE", $post_id));
             if ($row === null) {
-                return self::release($wpdb, self::refuse('delete_failed', sprintf(
+                return self::release($wpdb, $post_id, self::refuse('delete_failed', sprintf(
                     'post %d could not be read under the row lock; nothing was deleted', $post_id)));
             }
             $status = (string) $row->post_status;
             if ($status !== 'draft') {
-                return self::release($wpdb, self::refuse('delete_not_draft', sprintf(
+                return self::release($wpdb, $post_id, self::refuse('delete_not_draft', sprintf(
                     'post %d is `%s`, not `draft`; only a draft is ever deleted, and nothing was deleted',
                     $post_id, $status)));
             }
@@ -176,15 +186,19 @@ final class CadenceDeleteRequest {
             clean_post_cache($post_id);
             $after = get_post($post_id);
             if (!$trashed instanceof WP_Post || !$after instanceof WP_Post || $after->post_status !== 'trash') {
-                return self::release($wpdb, self::refuse('delete_failed', sprintf(
+                return self::release($wpdb, $post_id, self::refuse('delete_failed', sprintf(
                     'WordPress did not move post %d to the trash; nothing was deleted', $post_id)));
             }
             $wpdb->query('COMMIT');
+            // Again after the commit: a request running meanwhile can have
+            // cached the old row.
+            CadenceReslugRequest::forget($post_id);
             return ['ok' => true, 'created' => false, 'attestation' => 'verified',
                     'attestation_kid' => $attested['kid'],
                     'report' => ['post_id' => $post_id, 'post_status' => 'trash']];
         } catch (Throwable $e) {
             $wpdb->query('ROLLBACK');
+            CadenceReslugRequest::forget($post_id);
             throw $e;
         }
     }
@@ -194,8 +208,9 @@ final class CadenceDeleteRequest {
         return $days >= 1;
     }
 
-    private static function release(object $wpdb, array $refusal): array {
+    private static function release(object $wpdb, int $post_id, array $refusal): array {
         $wpdb->query('ROLLBACK');
+        CadenceReslugRequest::forget($post_id);
         return $refusal;
     }
 

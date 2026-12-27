@@ -96,6 +96,8 @@ final class WpStub {
      * back is the caller's own default.
      */
     public static bool $wpml_declines = false;
+    /** Post types WPML reports as not translatable. */
+    public static array $wpml_untranslated_types = [];
 
     /**
      * WHAT `WPML\Setup\Option::shouldTranslateEverything()` ANSWERS: WPML's
@@ -123,6 +125,18 @@ final class WpStub {
      */
     public static ?string $update_fails = null;
     public static bool $update_returns_zero = false;
+
+    /**
+     * A TEXT-ALTERING SAVE FILTER, as core's kses on `title_save_pre`,
+     * `content_save_pre` and `excerpt_save_pre` is for a REST request (user 0
+     * has no `unfiltered_html`). When set, `wp_update_post` passes every text
+     * field of the MERGED row through it, sent or not, as `sanitize_post` does.
+     * `$wpdb->update` never runs it.
+     */
+    public static $save_pre = null;
+
+    /** When set, run once after `wp_update_post` writes, as a `save_post` hook: fn(int $post_id). */
+    public static $on_save_post = null;
 
     /**
      * When true, `get_post` answers null for every id. Not "the post is gone":
@@ -352,7 +366,15 @@ final class WpStub {
         self::$reads[$what] = (self::$reads[$what] ?? 0) + 1;
     }
 
+    /** What `get_locale()` answers. */
+    public static string $locale = 'en_US';
+
+    /** What `is_ssl()` answers. */
+    public static bool $ssl = true;
+
     public static function reset(): void {
+        self::$ssl = true;
+        self::$locale = 'en_US';
         self::$trashed = [];
         self::$trash_fails = false;
         self::$home = 'https://example.test/';
@@ -367,6 +389,7 @@ final class WpStub {
         self::$wpml_write_lands_as = [];
         self::$next_trid = 900;
         self::$wpml_declines = false;
+        self::$wpml_untranslated_types = [];
         self::$wpml_translate_everything = false;
         self::$wpml_translate_everything_throws = false;
         (new ReflectionProperty(CadenceWpmlMode::class, 'option_class'))->setValue(null, null);
@@ -377,6 +400,9 @@ final class WpStub {
         self::$insert_returns_zero = false;
         self::$update_fails = null;
         self::$update_returns_zero = false;
+        self::$save_pre = null;
+        self::$on_save_post = null;
+        WpHooks::$filters['wp_insert_post_data'] = [];
         self::$post_read_fails = false;
         self::$row_override = [];
         self::$rows_gone = [];
@@ -459,6 +485,9 @@ final class WpStub {
  */
 final class WpdbStub {
 
+    /** What `SHOW TABLE STATUS` answers as the posts table's engine. */
+    public string $engine = 'InnoDB';
+
     /** The posts table's name, as WordPress exposes it. */
     public string $posts = 'wp_posts';
 
@@ -483,6 +512,10 @@ final class WpdbStub {
     /** When true, `get_var` fails as a real one does: null and `last_error` set. */
     public bool $get_var_fails = false;
 
+    public function esc_like(string $text): string {
+        return addcslashes($text, '_%\\');
+    }
+
     public function prepare(string $sql, ...$args): string {
         foreach ($args as $arg) {
             $sql = preg_replace_callback('/%[ds]/', static fn (array $m): string => $m[0] === '%d'
@@ -501,7 +534,7 @@ final class WpdbStub {
         // with the unique `option_name`: one row inserted and 1 answered, or
         // the row already there and 0 answered. Never an update.
         if (preg_match("/\\AINSERT IGNORE INTO `wp_options` .*VALUES \\('([^']*)', '([^']*)'/s", $sql, $m) === 1) {
-            if (WpStub::$on_claim !== null) {
+            if (WpStub::$on_claim !== null && strncmp($m[1], CadenceAttestation::SPENT_PREFIX, 14) !== 0) {
                 $hook = WpStub::$on_claim;
                 WpStub::$on_claim = null;
                 $hook($m[1]);
@@ -511,6 +544,22 @@ final class WpdbStub {
             }
             WpStub::$options[$m[1]] = $m[2];
             return 1;
+        }
+        if (preg_match("/\\ASELECT 1 FROM `wp_options` WHERE `option_name` = '([^']*)'\\z/", $sql, $m) === 1) {
+            return array_key_exists($m[1], WpStub::$options) ? 1 : 0;
+        }
+        // THE SPENT LEDGER'S PRUNE: every `cadence_spent_` row whose expiry
+        // is below the bound, and no other option.
+        if (preg_match("/\\ADELETE FROM `wp_options` WHERE `option_name` LIKE 'cadence\\\\\\\\_spent\\\\\\\\_%' "
+                       . "AND CAST\\(`option_value` AS UNSIGNED\\) < (\\d+)\\z/s", $sql, $m) === 1) {
+            $gone = 0;
+            foreach (WpStub::$options as $name => $value) {
+                if (strncmp((string) $name, CadenceAttestation::SPENT_PREFIX, 14) === 0 && (int) $value < (int) $m[1]) {
+                    unset(WpStub::$options[$name]);
+                    $gone++;
+                }
+            }
+            return $gone;
         }
         // A COMPARE-AND-DELETE on one option: 1 when the row held that value
         // and is gone, 0 when it held another or was not there.
@@ -527,8 +576,9 @@ final class WpdbStub {
     }
 
     /**
-     * One column. Only the post meta lookup by exact key and value, over
-     * every row the stub holds and never through the meta cache.
+     * One column. The post meta lookup by exact key and value, over every row
+     * the stub holds and never through the meta cache, and `uninstall.php`'s
+     * option names.
      */
     public function get_col(string $sql): array {
         $this->log[] = $sql;
@@ -536,6 +586,9 @@ final class WpdbStub {
         if ($this->get_col_fails) {
             $this->last_error = 'Deadlock found when trying to get lock';
             return [];
+        }
+        if (str_starts_with($sql, 'SELECT option_name FROM wp_options WHERE ')) {
+            return array_map('strval', array_keys(WpStub::$options));
         }
         if (preg_match("/\\ASELECT `post_id` FROM `wp_postmeta` WHERE `meta_key` = '((?:[^'\\\\]|\\\\.)*)' AND `meta_value` = '((?:[^'\\\\]|\\\\.)*)'\\z/s",
                        $sql, $m) !== 1) {
@@ -579,9 +632,40 @@ final class WpdbStub {
         return $value;
     }
 
+    /** @var list<array{string, array, array}> every `update`: table, data, where */
+    public array $updates = [];
+
+    /** When true, `update` fails as a real one does: false. */
+    public bool $update_fails = false;
+
+    /**
+     * `$wpdb->update`: the columns given, written as given. No save filter,
+     * no unslashing, no merge -- which is why a route that must write one
+     * column calls it.
+     */
+    public function update(string $table, array $data, array $where, $format = null, $where_format = null) {
+        $this->log[] = 'UPDATE ' . $table . ' SET ' . implode(', ', array_keys($data));
+        if ($this->update_fails) {
+            $this->last_error = 'Deadlock found when trying to get lock';
+            return false;
+        }
+        $this->updates[] = [$table, $data, $where];
+        $id = (int) ($where['ID'] ?? 0);
+        if ($table !== $this->posts || !isset(WpStub::$posts[$id])) {
+            return 0;
+        }
+        foreach ($data as $column => $value) {
+            WpStub::$posts[$id][$column] = $value;
+        }
+        return 1;
+    }
+
     /** The row, or null -- for a row that is not there and for a failed read alike. */
     public function get_row(string $sql): ?object {
         $this->log[] = $sql;
+        if (str_starts_with($sql, 'SHOW TABLE STATUS LIKE ')) {
+            return (object) ['Engine' => $this->engine];
+        }
         if (!preg_match('/WHERE ID = (\d+)/', $sql, $m)) {
             return null;
         }
@@ -601,6 +685,10 @@ final class WpdbStub {
             'post_content' => $over['post_content'] ?? ($post['post_content'] ?? ''),
             'post_name'    => $over['post_name']    ?? ($post['post_name']    ?? ''),
             'post_status'  => $over['post_status']  ?? ($post['post_status']  ?? 'draft'),
+            'post_excerpt' => $over['post_excerpt'] ?? ($post['post_excerpt'] ?? ''),
+            'post_password' => $over['post_password'] ?? ($post['post_password'] ?? ''),
+            'post_type'    => $post['post_type'] ?? 'post',
+            'post_parent'  => '0',
         ];
     }
 
@@ -710,6 +798,11 @@ function is_post_type_viewable(string $type): bool {
 }
 
 /** Single-value meta, including WordPress's own answer for meta that is not there. */
+/** Core registers `page` as hierarchical and `post` as flat. */
+function is_post_type_hierarchical(string $type): bool {
+    return $type === 'page';
+}
+
 function get_post_meta(int $post_id, string $key = '', bool $single = false) {
     WpStub::read('get_post_meta');
     [$meta, $rows] = [WpStub::$meta, WpStub::$meta_rows];
@@ -730,114 +823,14 @@ function get_post_meta(int $post_id, string $key = '', bool $single = false) {
 }
 
 /**
- * WHICH TESTS REACH WPML, recorded while they run.
- *
- * THE LINE THIS SUITE IS SPLIT ON. The stubs above answer the way the code
- * expects, so a test whose verdict rests on WPML's behaviour is checking this
- * file's beliefs about WPML and not WPML -- three of them are documented and
- * never observed (see the header of includes/class-cadence-link-request.php).
- * Those tests carry `#[Group('wpml')]` and run in their own lane; everything
- * else is the plugin's own refusals, which reach no WPML at all and are
- * therefore as true here as on a live site.
- *
- * THE BOUNDARY IS THE CAPABILITY, NOT A LIST OF TEST NAMES: recorded when a
- * WPML hook is actually reached, so a test that gets there through a private
- * helper, a shared setUp or three frames of production code is recorded the
- * same as one that names the hook itself. Any hook in WPML's `wpml_`
- * namespace counts, present or future -- the prefix is the namespace WPML
- * publishes under, not a denylist of the four spellings this file happens to
- * implement.
- *
- * Armed only when `CADENCE_WPML_BOUNDARY_LOG` names a file, which
- * tests/wpml-boundary.php sets; an ordinary run records nothing and pays for
- * nothing. The log is written at shutdown so a fatal error mid-run still
- * leaves whatever was measured behind.
- */
-final class WpmlBoundary {
-    /** The namespace WPML's hooks live in. */
-    public const PREFIX = 'wpml_';
-
-    /**
-     * WPML's PHP namespace. The one class this plugin calls there,
-     * `WPML\Setup\Option`, is stubbed in tests/wpml-setup-option.php, and its
-     * stub reports here under its fully qualified name, so a call into WPML's
-     * classes crosses the line the same as a hook does.
-     */
-    public const CLASS_PREFIX = 'WPML\\';
-
-    /**
-     * A reach nothing could attribute to a test -- a hook fired from a data
-     * provider, a shutdown function, or the bootstrap itself. Recorded under
-     * its own key rather than dropped: an unattributable crossing is still a
-     * crossing, and a recorder that silently discarded it would report a clean
-     * lane it had not measured.
-     */
-    public const UNATTRIBUTED = '(no test frame)';
-
-    /** @var array<string, list<string>> `Class::method` => the wpml_ hooks it reached */
-    public static array $crossings = [];
-
-    private static ?string $log = null;
-
-    public static function arm(): void {
-        $path = getenv('CADENCE_WPML_BOUNDARY_LOG');
-        if ($path === false || $path === '') {
-            return;
-        }
-        self::$log = $path;
-        register_shutdown_function(static function (): void {
-            // THE PREFIX TRAVELS WITH THE MEASUREMENT. The reader reports
-            // what was keyed on rather than repeating the constant, so a
-            // second copy of it cannot drift away from the one that ran.
-            file_put_contents(
-                (string) self::$log,
-                json_encode(['prefix' => self::PREFIX, 'crossings' => self::$crossings],
-                            JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n"
-            );
-        });
-    }
-
-    /** Called by every stub below that answers for WPML, before it answers. */
-    public static function reached(string $hook): void {
-        if (self::$log === null
-            || !(str_starts_with($hook, self::PREFIX) || str_starts_with($hook, self::CLASS_PREFIX))) {
-            return;
-        }
-        $test = self::current_test();
-        if (!in_array($hook, self::$crossings[$test] ?? [], true)) {
-            self::$crossings[$test][] = $hook;
-        }
-    }
-
-    /**
-     * The test method on the stack. PHPUnit's own frames sit between it and
-     * here, and production code sits above it, so the first frame that is a
-     * `test*` method on a `*Test` class is the one that asked -- the same
-     * identity `--list-tests` prints, so the two sets can be compared.
-     */
-    private static function current_test(): string {
-        foreach (debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS) as $frame) {
-            $class = $frame['class'] ?? '';
-            $method = $frame['function'] ?? '';
-            if (str_ends_with($class, 'Test') && str_starts_with($method, 'test')) {
-                return $class . '::' . $method;
-            }
-        }
-        return self::UNATTRIBUTED;
-    }
-}
-
-WpmlBoundary::arm();
-
-/**
  * WPML's read filter. Returns null when the post is in no group, which is a
  * READING; a post this stub does not know returns false, which is not.
  */
+function get_locale(): string {
+    return WpStub::$locale;
+}
+
 function apply_filters(string $hook, $value, ...$args) {
-    // BEFORE the listener question, not after: "WPML is not installed here" is
-    // an answer about WPML, and a test that leans on it has crossed the line
-    // just as surely as one that reads a trid back.
-    WpmlBoundary::reached($hook);
     if (str_starts_with($hook, 'wpml_')) {
         WpStub::read('wpml');
     }
@@ -847,6 +840,9 @@ function apply_filters(string $hook, $value, ...$args) {
     // code that reads the answer without asking whether anyone answered.
     if (!WpStub::$wpml_reads || WpStub::$wpml_declines) {
         return $value;
+    }
+    if ($hook === 'wpml_is_translated_post_type') {
+        return !in_array($args[0] ?? null, WpStub::$wpml_untranslated_types, true);
     }
     if ($hook === 'wpml_active_languages') {
         // WPML's own map: language code => details. A site whose hooks are
@@ -928,7 +924,6 @@ function apply_filters(string $hook, $value, ...$args) {
 }
 
 function do_action(string $hook, ...$args): void {
-    WpmlBoundary::reached($hook);
     if (!WpStub::$wpml_writes) {
         return;   // nothing listening; the call is a no-op, as on a real site
     }
@@ -980,13 +975,11 @@ function current_user_can(string $cap, ...$args): bool {
  * registry; these answer from the two flags above.
  */
 function has_filter(string $hook, $callback = false) {
-    WpmlBoundary::reached($hook);
     WpStub::read('wpml');
     return $hook === 'wpml_element_language_details' ? WpStub::$wpml_reads : false;
 }
 
 function has_action(string $hook, $callback = false) {
-    WpmlBoundary::reached($hook);
     WpStub::read('wpml');
     return $hook === 'wpml_set_element_language_details' ? WpStub::$wpml_writes : false;
 }
@@ -1010,9 +1003,10 @@ final class WP_Post {
     ) {}
 }
 
-/** WordPress's own error type, in the two respects anything here uses it. */
+/** WordPress's own error type, in the respects anything here uses it. */
 final class WP_Error {
-    public function __construct(private string $code = '', private string $message = '') {}
+    public function __construct(private string $code = '', private string $message = '', private $data = '') {}
+    public function get_error_data() { return $this->data; }
     public function get_error_message(): string { return $this->message; }
     public function get_error_code(): string { return $this->code; }
 }
@@ -1035,6 +1029,10 @@ function get_post_type_object(string $type): ?object {
     ]];
 }
 
+function post_type_supports(string $type, string $feature): bool {
+    return post_type_exists($type);
+}
+
 function post_type_exists(string $type): bool {
     return in_array($type, WpStub::$post_types, true);
 }
@@ -1054,17 +1052,22 @@ function wp_insert_post(array $postarr, bool $wp_error = false) {
     }
     $id = WpStub::$next_post_id++;
     WpStub::$inserted[] = $postarr;
+    // UNSLASHED, as core does to every field it is handed (see
+    // `add_post_meta`): a caller that did not `wp_slash` first loses every
+    // backslash.
+    $unslash = static fn ($v) => is_string($v) ? stripslashes($v) : $v;
     WpStub::$posts[$id] = [
-        'post_type' => $postarr['post_type'] ?? 'post',
-        'post_status' => $postarr['post_status'] ?? 'draft',
-        'post_title' => $postarr['post_title'] ?? '',
-        'post_content' => $postarr['post_content'] ?? '',
+        'post_type' => $unslash($postarr['post_type'] ?? 'post'),
+        'post_status' => $unslash($postarr['post_status'] ?? 'draft'),
+        'post_title' => $unslash($postarr['post_title'] ?? ''),
+        'post_content' => $unslash($postarr['post_content'] ?? ''),
         'language' => null, 'trid' => null, 'wpml_knows' => true,
     ];
     // `meta_input` is written by wp_insert_post itself, in the same call that
-    // creates the post -- which is why the plugin uses it.
+    // creates the post -- which is why the plugin uses it. Through
+    // `update_post_meta`, so unslashed once more.
     foreach ($postarr['meta_input'] ?? [] as $k => $v) {
-        WpStub::$meta[$id][$k] = $v;
+        WpStub::$meta[$id][$k] = $unslash($v);
     }
     return $id;
 }
@@ -1105,25 +1108,46 @@ function wp_update_post(array $postarr, bool $wp_error = false) {
     // A SLUG ANOTHER POST HOLDS IS SUFFIXED, as core's `wp_unique_post_slug`
     // does: the caller asked for one slug and the row stores another.
     if (isset($postarr['post_name'])) {
-        $base = $postarr['post_name'];
-        $taken = static fn (string $slug): bool => array_filter(WpStub::$posts,
-            static fn (array $p, int $other): bool => $other !== $id && ($p['post_name'] ?? '') === $slug,
-            ARRAY_FILTER_USE_BOTH) !== [];
-        for ($n = 2, $slug = $base; $taken($slug); $n++) {
-            $slug = $base . '-' . $n;
-        }
-        $postarr['post_name'] = $slug;
+        $postarr['post_name'] = wp_slash(wp_unique_post_slug(wp_unslash($postarr['post_name']), $id, '', '', 0));
     }
+    if (!isset(WpStub::$posts[$id])) {
+        return $id;
+    }
+    // SLASHED UNTIL THE ROW IS WRITTEN, in core's order: the caller's fields
+    // arrive slashed, the merged-in ones are `wp_slash`ed by `wp_update_post`,
+    // the save filters and `wp_insert_post_data` see slashed values, and only
+    // then does `wp_insert_post` unslash. A caller that did not `wp_slash`
+    // first, or a `wp_insert_post_data` filter that hands back raw bytes,
+    // loses every backslash.
+    $data = [];
     foreach (['post_title', 'post_content', 'post_status', 'post_password', 'post_name',
               'post_excerpt'] as $field) {
-        if (!isset(WpStub::$posts[$id])) {
-            break;
-        }
         if (array_key_exists($field, $postarr)) {
-            WpStub::$posts[$id][$field] = $postarr[$field];
+            $data[$field] = $postarr[$field];
         } elseif ($cached !== null) {
-            WpStub::$posts[$id][$field] = $cached->$field;
+            $data[$field] = wp_slash($cached->$field);
         }
+    }
+    // THE SAVE FILTERS RUN OVER THE WHOLE MERGED ROW, sent fields and
+    // merged-in ones alike, as `sanitize_post($postarr, 'db')` does.
+    if (WpStub::$save_pre !== null) {
+        foreach (['post_title', 'post_content', 'post_excerpt'] as $field) {
+            if (isset($data[$field])) {
+                $data[$field] = (WpStub::$save_pre)($data[$field]);
+            }
+        }
+    }
+    foreach (WpHooks::$filters['wp_insert_post_data'] ?? [] as $cb) {
+        $data = $cb($data, $postarr, $postarr, true);
+    }
+    foreach ($data as $field => $value) {
+        WpStub::$posts[$id][$field] = is_string($value) ? stripslashes($value) : $value;
+    }
+    // `save_post`, once: a hook that re-saves the post it was handed.
+    if (WpStub::$on_save_post !== null) {
+        $hook = WpStub::$on_save_post;
+        WpStub::$on_save_post = null;
+        $hook($id);
     }
     return $id;
 }
@@ -1169,11 +1193,22 @@ function delete_post_meta(int $post_id, string $key, $value = ''): bool {
     return $had;
 }
 
+function delete_post_meta_by_key(string $key): bool {
+    $had = false;
+    foreach (array_keys(WpStub::$meta) as $post_id) {
+        $had = delete_post_meta($post_id, $key) || $had;
+    }
+    return $had;
+}
+
 function wp_json_encode($data, int $options = 0, int $depth = 512) {
     return json_encode($data, $options, $depth);
 }
 
 function wp_slash($value) {
+    if (is_array($value)) {
+        return array_map('wp_slash', $value);
+    }
     return is_string($value) ? addslashes($value) : $value;
 }
 
@@ -1203,6 +1238,10 @@ function url_to_postid(string $url): int {
     }
     $path = (string) parse_url($url, PHP_URL_PATH);
     return WpStub::$permalinks[$path] ?? 0;
+}
+
+function is_multisite(): bool {
+    return false;
 }
 
 function delete_option(string $name): bool {
@@ -1397,7 +1436,10 @@ function wp_safe_redirect(string $location, int $status = 302): void {
 }
 
 function wp_unslash($value) {
-    return is_array($value) ? array_map('wp_unslash', $value) : $value;
+    if (is_array($value)) {
+        return array_map('wp_unslash', $value);
+    }
+    return is_string($value) ? stripslashes($value) : $value;
 }
 
 function sanitize_text_field($str): string {
@@ -1492,6 +1534,34 @@ function add_filter(string $hook, callable $cb, int $priority = 10, int $args = 
     return true;
 }
 
+function remove_filter(string $hook, callable $cb, int $priority = 10): bool {
+    $before = count(WpHooks::$filters[$hook] ?? []);
+    WpHooks::$filters[$hook] = array_values(array_filter(WpHooks::$filters[$hook] ?? [],
+        static fn ($other): bool => $other !== $cb));
+    return count(WpHooks::$filters[$hook]) < $before;
+}
+
+/** Core's `sanitize_title` in the respect a slug needs: lowercase, one hyphen per run of anything else. */
+function sanitize_title(string $title): string {
+    return trim((string) preg_replace('/[^a-z0-9_]+/', '-', strtolower($title)), '-');
+}
+
+/** Core's `wp_unique_post_slug`: a slug another post holds is suffixed `-2`, `-3`... */
+function wp_unique_post_slug(string $slug, int $post_id, string $status, string $type, int $parent): string {
+    $taken = static fn (string $s): bool => array_filter(WpStub::$posts,
+        static fn (array $p, int $other): bool => $other !== $post_id && ($p['post_name'] ?? '') === $s,
+        ARRAY_FILTER_USE_BOTH) !== [];
+    for ($n = 2, $out = $slug; $taken($out); $n++) {
+        $out = $slug . '-' . $n;
+    }
+    return $out;
+}
+
+/** Whether this request arrived over HTTPS: `WpStub::$ssl`, true unless a test says otherwise. */
+function is_ssl(): bool {
+    return WpStub::$ssl;
+}
+
 function register_rest_route(string $namespace, string $route, array $args = [], bool $override = false): bool {
     WpHooks::$routes[] = [$namespace, $route, $args];
     return true;
@@ -1544,6 +1614,9 @@ final class WP_REST_Request {
         }
     }
     public function get_json_params() { return $this->json; }
+    /** The route the request is for; a test sets it with `$route`. */
+    public string $route = '/cadence/v1/content';
+    public function get_route(): string { return $this->route; }
     public function get_header(string $name) {
         // WordPress normalises header names; so does this, so a test naming the
         // header as it travels on the wire asks the same question the route does.
@@ -1554,6 +1627,7 @@ final class WP_REST_Request {
 require_once __DIR__ . '/../includes/class-cadence-key.php';
 require_once __DIR__ . '/../includes/class-cadence-attestation.php';
 require_once __DIR__ . '/../includes/class-cadence-language-declaration.php';
+require_once __DIR__ . '/../includes/class-cadence-languages.php';
 
 $GLOBALS['wpdb'] = new WpdbStub();
 
@@ -1581,14 +1655,20 @@ require_once __DIR__ . '/wpml-setup-option.php';
  *
  * IT DOES NOT COMPOSE THE MATERIAL ITSELF. It calls
  * `CadenceAttestation::material`, so every helper-signed header agrees with the
- * verifier BY CONSTRUCTION -- which means this file proves nothing about the
- * canonical form, and `AttestationTest`'s three contract vectors, signed
- * elsewhere by a key this file never sees, are the only thing standing between
- * this suite and a self-consistent wrong layout. Deliberate: the vectors are
- * the oracle and this is a convenience, and a convenience that re-derived the
- * bytes would be a second implementation nobody checks.
+ * verifier by construction and proves nothing about the canonical form.
  */
 final class CadenceAttest {
+
+    private static int $issued = 0;
+
+    /**
+     * A FRESH `issued_at`, inside the window and different on every call: a
+     * re-signed request is a new request to the spent ledger, as Cadence's
+     * retry is. Two bodies built in one second would otherwise be one.
+     */
+    public static function issued_at(): string {
+        return gmdate('Y-m-d\\TH:i:s\\Z', time() - (self::$issued++ % 250));
+    }
 
     /** The connector key the suite's signed requests authenticate as. */
     public const KEY_ID = 'ca11ab1e0000key1';
@@ -1688,8 +1768,7 @@ final class CadenceAttest {
      * `link_fields` and not a second reduction here: the sort, the boolean
      * rendering and the member framing have ONE implementation and this helper
      * is a convenience over it, exactly as `fields` is for the flat routes.
-     * `AttestationTest`'s four link vectors, signed by the sending service,
-     * are what prove that implementation right.
+
      */
     public static function link_header(array $plan, ?string $key_id,
                                        ?string $kid = null): string {
@@ -1700,7 +1779,7 @@ final class CadenceAttest {
             // rendering at all; it signs the empty group rather than throwing,
             // because what those tests assert is that the plan is refused FIRST
             // and this header is never read.
-            $fields = ['trid' => '', 'create_group' => 'false', 'piece_id' => ''];
+            $fields = ['trid' => '', 'create_group' => 'false', 'piece_id' => '', 'site' => '', 'issued_at' => ''];
         }
         return self::header('/translation-group', $fields, $key_id, $kid);
     }
@@ -1716,8 +1795,7 @@ final class CadenceAttest {
      *
      * What an un-upgraded site has, and the ONLY thing the exemption covers:
      * an absent header. A test that sends a BAD header to this key is refused
-     * exactly as it would be on a key without it, which is what
-     * `AttestationTest` pins.
+     * exactly as it would be on a key without it.
      */
     public static function exempt_key(string $key_id = self::KEY_ID): string {
         self::install($key_id);

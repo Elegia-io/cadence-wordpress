@@ -25,7 +25,7 @@
  * and `issued_at` proves who asked, for this site, within the window; the text travels back under TLS only, as `/adopt/preview`'s does.
  * The route takes no unsigned-publish exemption (`NO_EXEMPTION`).
  *
- * IT WRITES NOTHING: no post row, no meta, no WPML relation.
+ * IT WRITES NOTHING: no post row, no meta, no translation relation.
  */
 
 declare(strict_types=1);
@@ -44,11 +44,13 @@ final class CadenceReadRequest {
         'group_unknown',
         'read_wrong_site',
         'read_expired',
+        CadenceAttestation::SPENT_CODE,
+        'spend_failed',
     ];
 
     /** Every name the reply carries beside the envelope. A caller asserts each one present. */
     public const REPLY_FIELDS = ['post_id', 'piece_id', 'language', 'title', 'content', 'excerpt',
-                                 'seo_title', 'seo_description', 'slug', 'revision', 'translations'];
+                                 'seo_title', 'seo_description', 'slug', 'post_status', 'revision', 'translations'];
 
     /**
      * WHERE THE SEO TEXT LIVES: the meta keys Yoast SEO reads. `/content/replace`
@@ -91,29 +93,36 @@ final class CadenceReadRequest {
                 'the request was signed for another site; nothing was read');
         }
         $at = CadenceAdoptRequest::issued_at($fields['issued_at']);
-        if ($at === null || abs(time() - $at) > CadenceAdoptRequest::WINDOW) {
+        $now = time();
+        if ($at === null || abs($now - $at) > CadenceAdoptRequest::WINDOW) {
             return self::refuse('read_expired', sprintf(
                 'issued_at is more than %d seconds from this site\'s clock; nothing was read',
                 CadenceAdoptRequest::WINDOW));
+        }
+        // ONCE: a captured read body does not read again inside the window.
+        $spent = CadenceAttestation::spend('/content/read', $fields, $now);
+        if ($spent !== null) {
+            return $spent;
         }
         // AFTER THE SIGNATURE: resolving a link reads the site.
         $post_id = CadenceAdoptRequest::resolve_link($body['link']);
         $post = $post_id > 0 ? get_post($post_id) : null;
         if (!$post instanceof WP_Post || !self::admits($post, $post_types, $key_id)) {
             return self::refuse('post_out_of_scope',
-                'the link does not name a post this key published or adopted; nothing was read');
+                'the link does not name a post this key created or adopted; nothing was read');
         }
         if ($post->post_password !== '') {
             return self::refuse('read_password_protected', sprintf(
                 'post %d is password-protected, and its text is not read; nothing was read', $post_id));
         }
-        // LAST, so every refusal above answers without asking WPML anything.
+        // LAST, so every refusal above answers without asking about translations.
         $element_type = 'post_' . $post->post_type;
-        $language = CadenceLinkRequest::current_language($post_id, $element_type);
+        $language = CadenceLanguages::language_of($post_id, $element_type);
         $translations = self::translations($post_id, $element_type, $post_types, $key_id);
         if ($language === null || $translations === null) {
             return self::refuse('group_unknown', sprintf(
-                'WPML would not say which language post %d is in or which posts translate it; '
+                'the site\'s translation plugin would not say which language post %d is in or which posts '
+                . 'translate it; '
                 . 'nothing was read', $post_id));
         }
         $seo = [];
@@ -132,6 +141,7 @@ final class CadenceReadRequest {
                     'seo_title'       => $seo['seo_title'],
                     'seo_description' => $seo['seo_description'],
                     'slug'            => $post->post_name,
+                    'post_status'     => $post->post_status,
                     'revision'        => CadenceRevision::of($post->post_title, $post->post_content),
                     // AN OBJECT ON THE WIRE even when empty: `{}` and never `[]`.
                     'translations'    => (object) $translations,
@@ -140,20 +150,29 @@ final class CadenceReadRequest {
 
     /**
      * The OTHER posts in this post's translation group, language => post id;
-     * `[]` in no group; null when WPML gives no usable answer, which is never
-     * read as "no translations".
+     * `[]` in no group; null when the site gives no usable answer, which is
+     * never read as "no translations".
      */
     private static function translations(int $post_id, string $element_type, ?array $post_types,
                                          ?string $key_id): ?array {
-        $trid = CadenceLinkRequest::current_trid($post_id, $element_type);
-        if ($trid === false) {
-            return null;
+        if (CadenceLanguages::backend() === CadenceLanguages::POLYLANG) {
+            // The rows WPML would answer with, so one loop reads both.
+            $siblings = CadenceLanguages::siblings($post_id, $element_type);
+            $rows = $siblings === false ? false : array_map(static fn (int $id): object => (object) [
+                'element_id'    => $id,
+                'language_code' => CadenceLanguages::language_of($id, $element_type),
+            ], $siblings);
+        } else {
+            $trid = CadenceLinkRequest::current_trid($post_id, $element_type);
+            if ($trid === false) {
+                return null;
+            }
+            if ($trid === null) {
+                return [];
+            }
+            // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WPML's own hook, which cannot carry this plugin's prefix.
+            $rows = apply_filters('wpml_get_element_translations', false, $trid, $element_type, false, true);
         }
-        if ($trid === null) {
-            return [];
-        }
-        // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WPML's own hook, which cannot carry this plugin's prefix.
-        $rows = apply_filters('wpml_get_element_translations', false, $trid, $element_type, false, true);
         if (!is_array($rows)) {
             return null;
         }
@@ -185,6 +204,30 @@ final class CadenceReadRequest {
             && CadenceKey::is_content_type($post->post_type, $post_types)
             && ($post_types === null || in_array($post->post_type, $post_types, true))
             && in_array($post->post_status, CadenceAdoptRequest::STATUSES, true);
+    }
+
+    /**
+     * HOW A REFUSAL NAMES OTHER POSTS: by id only where this key could read the
+     * post, and as a count for the rest.
+     *
+     * @param list<int> $ids
+     */
+    public static function name_posts(array $ids, ?array $post_types, ?string $key_id): string {
+        sort($ids);
+        $named = array_values(array_filter($ids, static function (int $id) use ($post_types, $key_id): bool {
+            $post = get_post($id);
+            return $post instanceof WP_Post && self::admits($post, $post_types, $key_id);
+        }));
+        $parts = [];
+        if ($named !== []) {
+            $parts[] = (count($named) === 1 ? 'post ' : 'posts ') . implode(', ', $named);
+        }
+        $rest = count($ids) - count($named);
+        if ($rest > 0) {
+            $parts[] = sprintf('%d %spost%s this key cannot read', $rest,
+                               $named === [] ? '' : 'other ', $rest === 1 ? '' : 's');
+        }
+        return implode(' and ', $parts);
     }
 
     private static function refuse(string $code, string $reason): array {

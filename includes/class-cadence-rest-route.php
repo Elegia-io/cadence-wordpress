@@ -17,12 +17,10 @@ final class CadenceRestRoute {
      * THE PLUGIN'S OWN VERSION, mirroring the `Version:` line in the plugin
      * header. Duplicated rather than parsed from the header at request time --
      * this is read on every authenticated reply, and a file read plus a regex
-     * per request is a cost the header comment does not need to impose. The
-     * two are tied together by `PluginTest::test_the_header_declares_a_plugin_and_the_licence_it_ships`,
-     * which reads the header directly and fails the moment a release bumps one
-     * without the other, so drift is caught rather than merely discouraged.
+     * per request is a cost the header comment does not need to impose.
+     * `release-plan.py` refuses a release where the two disagree.
      */
-    public const VERSION = '0.16.0';
+    public const VERSION = '0.20.0';
 
     /**
      * THE REPLY'S OWN SHAPE, as a number the caller can compare with `<=`
@@ -48,8 +46,7 @@ final class CadenceRestRoute {
      * to ask about and every answer would be "no". The authorisation now lives
      * in the key's own capability set (`CadenceKey::authorises`), and this is
      * the shape check that used to travel with it -- kept because a body this
-     * cannot read must be refused before the handler reads it, and because the
-     * ids it extracts are compared by test against the ids the handler writes.
+     * cannot read must be refused before the handler reads it.
      *
      * AND IT IS NOT THE AUTHORISATION EITHER, still. `translation.link` no
      * longer reaches any post on the site -- `CadenceKey::scope_admits` and
@@ -65,6 +62,27 @@ final class CadenceRestRoute {
         // No posts named is not "all of them". An empty request authorises
         // nothing, so there is nothing here to say yes to.
         return $ids !== null && $ids !== [];
+    }
+
+    /**
+     * HTTPS OR NOTHING: `$permit`, run only over HTTPS. Over plain HTTP the
+     * answer is `https_required` (403) before the key is read: a key and a
+     * body sent in clear text are a key and a body anyone on the path holds.
+     * In the permission callback, not in a filter on the route's text, because
+     * WordPress matches routes case-insensitively and the callback is what
+     * every match runs. `is_ssl()` is what WordPress itself trusts; behind a
+     * proxy that ends TLS, wp-config.php must set `$_SERVER['HTTPS'] = 'on'`
+     * from `X-Forwarded-Proto` (see the README).
+     */
+    public static function over_https(Closure $permit): Closure {
+        return static function ($request) use ($permit) {
+            if (!is_ssl()) {
+                return new WP_Error('https_required',
+                    'this site answers Cadence only over HTTPS; nothing was read or written',
+                    ['status' => self::STATUS['https_required']]);
+            }
+            return $permit($request);
+        };
     }
 
     /**
@@ -92,9 +110,7 @@ final class CadenceRestRoute {
         if (($result['ok'] ?? false) === true) {
             $body = $meta + ['ok' => true];
             // A NAMED SET, so a writer's new key does not reach the caller by
-            // accident -- and does not fail to reach it silently either, since
-            // `test_a_rewrite_answers_200_and_carries_the_new_revision` asks
-            // for the one a replacement cannot be made without.
+            // accident. A replacement cannot be made without `revision`.
             foreach (['written', 'post_id', 'created', 'revision',
                       'attestation', 'attestation_kid', 'confirmation_kind'] as $k) {
                 if (array_key_exists($k, $result)) {
@@ -160,19 +176,18 @@ final class CadenceRestRoute {
         if (isset($result['report']) && is_array($result['report'])) {
             $body = array_merge($body, $result['report']);
         }
-        return ['status' => self::STATUS[$code] ?? 500, 'body' => $body];
+        // A refusal with no code is a 500 too; null is never used as an offset,
+        // which PHP 8.6 deprecates.
+        return ['status' => is_string($code) ? (self::STATUS[$code] ?? 500) : 500, 'body' => $body];
     }
 
     /**
      * EVERY REFUSAL CODE, AND THE ANSWER IT IS.
      *
      * An explicit table rather than three `in_array` branches with a default,
-     * because a code's classification then has somewhere to be MISSING from --
-     * `test_every_published_refusal_code_is_mapped` asks whether the code is a
-     * key here, which it can answer. Inferring it from the status cannot: 500
-     * is both "unclassified" and the honest answer for `insert_failed`, so a
-     * test that keys on the number cannot tell a deliberate 500 from a code
-     * nobody classified.
+     * because a code's classification then has somewhere to be MISSING from.
+     * The status alone cannot show that: 500 is both "unclassified" and the
+     * honest answer for `insert_failed`.
      *
      * 400 -- the request is wrong however many times it is sent.
      * 403 -- the key is genuine and may not act on what the request names.
@@ -231,8 +246,8 @@ final class CadenceRestRoute {
      *
      * `adopt_post_out_of_scope` is the same rule on the adopt routes: one
      * code and one fixed sentence for a post that is absent, of a type or in a
-     * state the key may not adopt, one of the site's own pages, or carrying
-     * another key's rows. `post_already_identified` stays apart only for a
+     * state the key may not adopt, a page no administrator has offered, or
+     * carrying another key's rows. `post_already_identified` stays apart only for a
      * post whose rows are this key's own. A key's release answers
      * `not_adopted` alike for an absent post and one it did not adopt.
      *
@@ -278,6 +293,9 @@ final class CadenceRestRoute {
         'not_adopted'                => 409,
         'adopt_failed'               => 500,
         'post_out_of_scope'          => 403,
+        // A live status on `/content`: the body is well formed, and what it
+        // asks for is the one thing the connector never does.
+        'status_not_allowed'         => 403,
         // A rewrite refused for want of the client's confirmation: absent on
         // an adopted post or on a delivered one, unsigned, for another site,
         // stale, or spent.
@@ -287,6 +305,15 @@ final class CadenceRestRoute {
         'confirmation_wrong_site'    => 403,
         'confirmation_expired'       => 403,
         'confirmation_spent'         => 409,
+        'request_spent'              => 409,
+        'spend_failed'               => 503,
+        'publish_wrong_site'         => 403,
+        'publish_expired'            => 403,
+        'link_wrong_site'            => 403,
+        'link_expired'               => 403,
+        'https_required'             => 403,
+        'retranslate_live'           => 403,
+        'retranslate_not_transactional' => 503,
         'post_type_out_of_scope'     => 403,
         'existing_post_type_out_of_scope' => 403,
         'link_post_type_out_of_scope' => 403,
@@ -312,6 +339,7 @@ final class CadenceRestRoute {
         // say whether it is: the site has to change, not the request.
         'wpml_translate_everything_on'      => 409,
         'wpml_translate_everything_unknown' => 409,
+        'polylang_language_not_default'     => 409,
         'wpml_unavailable'           => 503,
         'no_row_lock'                => 503,
         'insert_failed'              => 500,
@@ -340,7 +368,7 @@ final class CadenceRestRoute {
         }
         // The source is a post like any other, and is written like any other,
         // so it is authorised like any other. It leads because that is the
-        // order `run` writes in, and the two orders are compared by test.
+        // order `run` writes in.
         $posts = array_merge([$body['source']], $body['translations']);
         // A JSON object decodes to a PHP array too, so only the KEYS separate
         // the documented `[{...}, {...}]` from an `{"a": {...}}` that would

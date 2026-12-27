@@ -8,6 +8,4 @@ vendor/
 /cadence-connector.zip
 /cadence-connector-*.zip
 
-# tests/build_zip_test.py imports build-zip.py to read one constant, which is
-# enough to make CPython write a cache directory beside it.
 __pycache__/

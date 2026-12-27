@@ -73,6 +73,58 @@ final class CadenceKey {
      */
     public const CAPABILITIES = ['content.publish', 'content.replace', 'translation.link', 'content.adopt'];
 
+    /**
+     * EVERY SENTENCE `issue` AND `add_verify_key` REFUSE WITH. The admin screen
+     * puts only the code in its URL and prints only a sentence from this list,
+     * so a link cannot write the screen's notices (issue 48). None carries a
+     * value from the request.
+     */
+    public const ERRORS = [
+        'no_label' =>
+            'a key needs a label, so a tenant can be told apart from another at revocation time',
+        'no_capability' =>
+            'a key granting nothing is not a key; name at least one capability',
+        'unknown_capability' =>
+            'unknown capability; this connector grants only content.publish, content.replace, '
+            . 'translation.link and content.adopt',
+        'unknown_author' =>
+            'the author must be an id of a user this site has; a post this key creates carries it '
+            . 'as its byline',
+        'empty_scope' =>
+            'the post-type scope is a list of post types, or is left unset to mean any; an empty list '
+            . 'is a key that can create nothing',
+        'blank_type' =>
+            'each post type in the post-type scope must be a non-blank string',
+        'unregistered_type' =>
+            'this site does not register one of the post types named, so a key scoped to it '
+            . 'could never create anything; check the spelling',
+        'not_content_type' =>
+            'a key can only be scoped to a post type with public pages that has a title and the '
+            . 'editor; revision, attachment and types WordPress uses internally are refused',
+        'no_such_key' =>
+            'no connector key on this site has that id, so there is nothing to attach a public key to',
+        'bad_kid' =>
+            'the key id must be exactly 16 lowercase hex characters, as the signing side spells it; '
+            . 'an uppercase or shortened one is a different name for the same key',
+        'not_base64' =>
+            'the public key must be standard base64, exactly as the signing side prints it; this '
+            . 'value is not base64 at all and nothing was stored',
+        'wrong_length' =>
+            'an Ed25519 public key is 32 bytes and this one decodes to another length; a truncated '
+            . 'or over-long paste would refuse every signed request as tampered with, so nothing was stored',
+        'key_reused' =>
+            'this public key is already attached to another connector key on this site; each '
+            . 'connector key needs its own signing key, so a body signed for one can never pass as '
+            . 'another\'s. Nothing was stored',
+        'kid_taken' =>
+            'this connector key already holds a public key under that name; remove it before '
+            . 'pasting another, so one name never means two keys',
+        'too_many_keys' =>
+            'this connector key already holds two attestation public keys, which is the most one '
+            . 'may hold; remove the retired one before pasting a third, so a rotation never leaves '
+            . 'a key live that nobody meant to keep',
+    ];
+
     /** The request header the key is presented in. */
     public const HEADER = 'X-Cadence-Key';
 
@@ -199,48 +251,24 @@ final class CadenceKey {
     }
 
     /**
-     * IS THIS A TYPE CADENCE MAY PUBLISH, REPLACE OR LINK A POST OF?
+     * IS THIS POST TYPE CONTENT CADENCE MAY ACT ON? Accepted only: a type
+     * WordPress calls viewable that supports `title` and `editor`. Asked when
+     * a key is issued and at every use, so a type a key names is refused once
+     * it stops being one. `revision` and `attachment` are refused whatever a
+     * plugin registers for them.
      *
-     * `revision` AND `attachment` ARE REFUSED UNCONDITIONALLY, whatever
-     * `$scope` says. `revision` because a key naming no types reaches a
-     * revision that happens to carry this piece's stamp (a plugin that
-     * copies meta onto revisions, as ACF does with its own fields, can leave
-     * one carrying `_cadence_external_id`), and a write to it is not an act
-     * on the piece -- it is a write to a row `/content` never returned and no
-     * reader will ever see. `attachment` on this plugin's own grounds and
-     * NOT core's: `is_post_type_viewable('attachment')` is true, because an
-     * attachment has its own public page, but Cadence never creates one and
-     * a piece landing on one is not a piece it could have published.
+     * NAMING A TYPE ON A KEY DOES NOT WIDEN THIS: `nav_menu_item`, `wp_block`,
+     * `wp_template` and the like are the site's own machinery. Whether the
+     * type is on the key's list is asked separately, by the calling route.
      *
-     * EVERY OTHER TYPE IS CHECKED AGAINST `is_post_type_viewable` ONLY WHEN
-     * `$scope` IS NULL. `null` on the type-scope field of a key means ANY
-     * REGISTERED TYPE -- the compatibility value a key issued before the
-     * field existed carries -- and viewability is the one narrowing left
-     * over a set that wide: a plugin's own type registered `public => false`
-     * (headless, or a page-builder's private working type) is content this
-     * plugin might reasonably be pointed at, but a null-scope key was never
-     * told to reach it. A key that NAMES a type, by contrast, has an
-     * operator's explicit say-so behind it -- `product`, `landing_page`,
-     * whatever a client's site calls its own content -- and viewability is
-     * not asked again: a scoped key is checked against its own named list
-     * elsewhere (`post_type_out_of_scope` / `existing_post_type_out_of_scope`
-     * / `link_post_type_out_of_scope`), and `is_post_type_viewable` would
-     * otherwise refuse a type an operator deliberately scoped a key to,
-     * which would make that type uncreatable, unreplaceable and unlinkable
-     * by the very key issued to act on it.
-     *
-     * `is_post_type_viewable` ITSELF CHECKS ONLY `publicly_queryable` FOR A
-     * TYPE THAT IS NOT ONE OF WORDPRESS'S OWN BUILT-INS -- core also asks
-     * `public` for a built-in, but that distinction never reaches a plugin's
-     * own custom type, which is the case this scope exists to cover.
-     *
-     * @param list<string>|null $scope the post types the presenting key
-     *                    names, exactly as passed to `run` on the calling
-     *                    route -- null for a key that names none.
+     * @param list<string>|null $scope the presenting key's type list, as the
+     *                    calling route holds it.
      */
     public static function is_content_type(string $type, ?array $scope): bool {
         return $type !== 'revision' && $type !== 'attachment'
-            && ($scope !== null || is_post_type_viewable($type));
+            && is_post_type_viewable($type)
+            && post_type_supports($type, 'title')
+            && post_type_supports($type, 'editor');
     }
 
     /**
@@ -325,15 +353,14 @@ final class CadenceKey {
      */
     public static function issue(string $label, array $capabilities, $author, ?array $post_types = null) {
         if (trim($label) === '') {
-            return 'a key needs a label, so a tenant can be told apart from another at revocation time';
+            return self::ERRORS['no_label'];
         }
         if ($capabilities === []) {
-            return 'a key granting nothing is not a key; name at least one capability';
+            return self::ERRORS['no_capability'];
         }
         foreach ($capabilities as $capability) {
             if (!is_string($capability) || !in_array($capability, self::CAPABILITIES, true)) {
-                return sprintf('unknown capability; this connector grants only %s',
-                               implode(', ', self::CAPABILITIES));
+                return self::ERRORS['unknown_capability'];
             }
         }
         // THE BYLINE. Checked here and not on the screen, for the same reason
@@ -344,7 +371,7 @@ final class CadenceKey {
         // stop, written down.
         $author = self::user_id($author);
         if ($author === null) {
-            return 'the author must be an id of a user this site has; a post this key creates carries it as its byline';
+            return self::ERRORS['unknown_author'];
         }
         // THE PUBLISH SCOPE, VALIDATED HERE AND NOT AT THE PUBLISH.
         //
@@ -356,31 +383,22 @@ final class CadenceKey {
         // refused above for the same reason and by the same argument.
         if ($post_types !== null) {
             if (!array_is_list($post_types) || $post_types === []) {
-                return 'the publish scope is a list of post types, or is left unset to mean any; '
-                     . 'an empty list is a key whose every publish is refused';
+                return self::ERRORS['empty_scope'];
             }
             $scope = [];
             foreach ($post_types as $type) {
                 if (!is_string($type) || trim($type) === '') {
-                    return 'each post type in the publish scope must be a non-blank string';
+                    return self::ERRORS['blank_type'];
                 }
                 $type = trim($type);
                 if (!post_type_exists($type)) {
-                    return sprintf('this site registers no post type %s, so a key scoped to it '
-                                   . 'could never publish anything', $type);
+                    return self::ERRORS['unregistered_type'];
                 }
-                // THE SAME FAILURE, ONE STEP EARLIER: `revision` and
-                // `attachment` are refused everywhere Cadence acts on a post
-                // -- see `CadenceKey::is_content_type` -- whatever a key's
-                // scope names, so a key scoped to either would read on the
-                // admin screen as one that works and fail every publish,
-                // replace and link it is ever presented for, exactly like a
-                // typo'd type name. Refused here, at issue time, for the
-                // same reason that one is.
-                if ($type === 'revision' || $type === 'attachment') {
-                    return sprintf('%s is never a piece of content this connector can publish into, '
-                                   . 'replace or link; a key scoped to it could never do any of the three',
-                                   $type);
+                // THE SAME FAILURE, ONE STEP EARLIER: a key scoped to a type
+                // `is_content_type` refuses would read on the admin screen as
+                // one that works and fail every time it is presented.
+                if (!self::is_content_type($type, null)) {
+                    return self::ERRORS['not_content_type'];
                 }
                 $scope[] = $type;
             }
@@ -478,7 +496,14 @@ final class CadenceKey {
      */
     public static function revoke(string $id): bool {
         $keys = self::records();
-        if (!isset($keys[$id]) || $keys[$id]['revoked_at'] !== null) {
+        if (!array_key_exists($id, $keys)) {
+            return false;
+        }
+        // A MALFORMED RECORD IS REVOKED LIKE ANY OTHER.
+        if (!is_array($keys[$id])) {
+            $keys[$id] = ['label' => '', 'caps' => []];
+        }
+        if (($keys[$id]['revoked_at'] ?? null) !== null) {
             return false;
         }
         $keys[$id]['hash']       = null;
@@ -492,13 +517,25 @@ final class CadenceKey {
      * no use for them and a template that prints one is a template that leaks
      * the only stored half of the credential.
      *
-     * @return array<string, array{label: string, caps: list<string>, author?: int, post_types?: list<string>, created: int, revoked_at: int|null}>
+     * A MALFORMED RECORD answers with `malformed` naming the bad field and
+     * nothing else of it but its label and revocation, so that the screen can
+     * list it, and every key after it, and revoke it.
+     *
+     * @return array<string, array{label: string, caps: list<string>, author?: int, post_types?: list<string>, created?: int, revoked_at: int|null, malformed?: string}>
      */
     public static function all(): array {
         $out = [];
         foreach (self::records() as $id => $record) {
+            $wrong = self::wrong_field($record);
+            $label = is_array($record) ? ($record['label'] ?? '') : '';
+            $safe  = ['label' => is_string($label) ? $label : '',
+                      'revoked_at' => is_array($record) ? ($record['revoked_at'] ?? null) : null];
+            if ($wrong !== null) {
+                $out[$id] = $safe + ['caps' => [], 'malformed' => $wrong];
+                continue;
+            }
             unset($record['hash']);
-            $out[$id] = $record;
+            $out[$id] = $safe + $record;
         }
         return $out;
     }
@@ -535,8 +572,20 @@ final class CadenceKey {
         }
         [$id, $secret] = $parts;
         $keys = self::records();
-        if (!isset($keys[$id]) || $keys[$id]['revoked_at'] !== null
-            || !is_string($keys[$id]['hash'])) {
+        if (!isset($keys[$id])) {
+            return null;
+        }
+        // A CORRUPTED RECORD IS A REFUSAL, never a fatal and never a wider key.
+        // A revoked record holds a null hash and is refused silently.
+        $record = $keys[$id];
+        if (is_array($record) && ($record['revoked_at'] ?? null) !== null) {
+            return null;
+        }
+        $wrong = self::wrong_field($record);
+        if ($wrong !== null) {
+            // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- the reply may not say which; the site's log does.
+            error_log(sprintf('cadence-connector: connector key %s refused: its stored %s has the wrong type',
+                              $id, $wrong));
             return null;
         }
         // `hash_equals` and not `===`: the comparison is against a value an
@@ -546,6 +595,19 @@ final class CadenceKey {
             return null;
         }
         return $keys[$id];
+    }
+
+    /** The first field of a stored record that is not what `issue` writes, or null. */
+    private static function wrong_field($record): ?string {
+        $strings = static fn ($list): bool => is_array($list) && $list === array_filter($list, 'is_string');
+        return match (true) {
+            !is_array($record) => 'record',
+            // A revoked record holds a null hash.
+            ($record['revoked_at'] ?? null) === null && !is_string($record['hash'] ?? null) => 'hash',
+            !$strings($record['caps'] ?? null) => 'caps',
+            array_key_exists('post_types', $record) && !$strings($record['post_types']) => 'post_types',
+            default => null,
+        };
     }
 
     /**
@@ -597,24 +659,19 @@ final class CadenceKey {
     public static function add_verify_key(string $id, string $kid, string $public) {
         $keys = self::records();
         if (!isset($keys[$id]) || !is_array($keys[$id])) {
-            return 'no connector key on this site has that id, so there is nothing to attach a public key to';
+            return self::ERRORS['no_such_key'];
         }
         $kid = trim($kid);
         if (preg_match('/\A[0-9a-f]{16}\z/', $kid) !== 1) {
-            return 'the key id must be exactly 16 lowercase hex characters, as the signing side spells it; '
-                 . 'an uppercase or shortened one is a different name for the same key';
+            return self::ERRORS['bad_kid'];
         }
         $public = trim($public);
         $raw = $public === '' ? false : base64_decode($public, true);
         if ($raw === false) {
-            return 'the public key must be standard base64, exactly as the signing side prints it; '
-                 . 'this value is not base64 at all and nothing was stored';
+            return self::ERRORS['not_base64'];
         }
         if (strlen($raw) !== SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES) {
-            return sprintf('an Ed25519 public key is %d bytes and this one decodes to %d; '
-                           . 'a truncated or over-long paste would refuse every publish as tampered with, '
-                           . 'so nothing was stored',
-                           SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES, strlen($raw));
+            return self::ERRORS['wrong_length'];
         }
         // ONE PUBLIC KEY, ONE CONNECTOR KEY. The signed bytes do not name the
         // connector key, so a public key held by two of them would let a body
@@ -625,24 +682,18 @@ final class CadenceKey {
             }
             foreach (self::verify_keys((string) $other) as $record) {
                 if (base64_decode($record['pk'], true) === $raw) {
-                    return 'this public key is already attached to another connector key on this site; '
-                         . 'each connector key needs its own signing key, so a body signed for one can '
-                         . 'never pass as another\'s. Nothing was stored';
+                    return self::ERRORS['key_reused'];
                 }
             }
         }
         $stored = self::verify_keys($id);
         foreach ($stored as $record) {
             if (($record['kid'] ?? null) === $kid) {
-                return sprintf('this connector key already holds a public key under the name %s; '
-                               . 'remove it before pasting another, so one name never means two keys', $kid);
+                return self::ERRORS['kid_taken'];
             }
         }
         if (count($stored) >= self::MAX_VERIFY_KEYS) {
-            return sprintf('this connector key already holds %d attestation public keys, which is the most '
-                           . 'one may hold; remove the retired one before pasting a third, so a rotation '
-                           . 'never leaves a key live that nobody meant to keep',
-                           self::MAX_VERIFY_KEYS);
+            return self::ERRORS['too_many_keys'];
         }
         $stored[] = ['kid' => $kid, 'pk' => $public, 'added' => time()];
         $keys[$id]['verify'] = array_values($stored);
@@ -695,8 +746,8 @@ final class CadenceKey {
      * @return list<array{kid: string, pk: string, added: int}>
      */
     public static function verify_keys(string $id): array {
-        $keys = self::records();
-        $stored = $keys[$id]['verify'] ?? null;
+        $record = self::records()[$id] ?? null;
+        $stored = is_array($record) ? ($record['verify'] ?? null) : null;
         if (!is_array($stored) || !array_is_list($stored)) {
             return [];
         }
@@ -713,7 +764,7 @@ final class CadenceKey {
     /**
      * IS THE UNSIGNED-PUBLISH EXEMPTION SET ON THIS KEY, and who set it when?
      *
-     * `['set_at' => int, 'by_user' => int|null]` or null. The record and not a
+     * `['set_at' => int, 'by_user' => int|null, 'expires_at' => int]` or null. The record and not a
      * bool, because the flag is a migration affordance and the two questions
      * an operator asks about one are "is it still on" and "who turned it on":
      * a bare `true` on a site nobody remembers configuring is a boundary
@@ -723,17 +774,24 @@ final class CadenceKey {
      * `CadenceAttestation::verify`. It is stored here, read there, and the
      * distinction lives in exactly one place.
      *
-     * @return array{set_at: int, by_user: int|null}|null
+     * @return array{set_at: int, by_user: int|null, expires_at: int}|null
      */
     public static function unsigned_ok(string $id): ?array {
-        $keys = self::records();
-        $flag = $keys[$id]['unsigned_ok'] ?? null;
+        $record = self::records()[$id] ?? null;
+        $flag = is_array($record) ? ($record['unsigned_ok'] ?? null) : null;
         if (!is_array($flag) || !isset($flag['set_at'])) {
             return null;
         }
+        // A RECORD WRITTEN BEFORE THE EXPIRY EXISTED lapses one TTL after it was set.
+        $expires = isset($flag['expires_at']) ? (int) $flag['expires_at']
+            : (int) $flag['set_at'] + self::UNSIGNED_OK_TTL;
         return ['set_at' => (int) $flag['set_at'],
-                'by_user' => isset($flag['by_user']) ? (int) $flag['by_user'] : null];
+                'by_user' => isset($flag['by_user']) ? (int) $flag['by_user'] : null,
+                'expires_at' => $expires];
     }
+
+    /** How long the unsigned-publish exemption lasts once set: 30 days. */
+    public const UNSIGNED_OK_TTL = 30 * 86400;
 
     /**
      * Turn the unsigned-publish exemption on or off for one connector key.
@@ -755,8 +813,9 @@ final class CadenceKey {
             return true;
         }
         $keys[$id]['unsigned_ok'] = [
-            'set_at'  => time(),
-            'by_user' => self::user_id($by_user),
+            'set_at'     => time(),
+            'by_user'    => self::user_id($by_user),
+            'expires_at' => time() + self::UNSIGNED_OK_TTL,
         ];
         update_option(self::OPTION, $keys);
         return true;

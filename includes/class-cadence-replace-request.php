@@ -47,7 +47,10 @@
  * the read here (and is seen, and refuses this) or blocks until this commits
  * and then lands ON TOP of the rewrite. Either way the hand edit survives; the
  * case it does not cover is a site whose `wp_posts` is MyISAM, where the
- * transaction is accepted and does nothing.
+ * transaction is accepted and does nothing, so a `retranslate` is refused there
+ * (`retranslate_not_transactional`). Nor does the spent record survive a
+ * database restore: restoring a backup taken within the last 300 seconds drops
+ * `_cadence_rewrite_spent` rows, so a captured confirmation could land once more.
  *
  * @package cadence-connector
  * @license GPL-2.0-or-later
@@ -81,6 +84,8 @@ final class CadenceReplaceRequest {
         'confirmation_wrong_site',
         'confirmation_expired',
         'confirmation_spent',
+        'retranslate_live',
+        'retranslate_not_transactional',
         CadenceWpmlMode::ON,
         CadenceWpmlMode::UNKNOWN,
     ];
@@ -102,7 +107,12 @@ final class CadenceReplaceRequest {
      */
     public const KIND_META = '_cadence_rewrite_kind';
 
-    /** The three fields every confirmed rewrite carries, all or none. */
+    /**
+     * The three fields every confirmed rewrite carries, all or none.
+     * `overwrite_adopted` confirms EVERY rewrite, of a post this connector
+     * delivered as well as an adopted one; the name is kept because it is the
+     * wire contract.
+     */
     public const CONFIRMATION = ['overwrite_adopted', 'site', 'issued_at'];
 
     /**
@@ -111,6 +121,12 @@ final class CadenceReplaceRequest {
      * fresh translation they asked for and never saw (`retranslate`).
      */
     public const CONFIRMATION_KINDS = ['text', 'retranslate'];
+
+    /**
+     * The statuses a `retranslate` may replace the text of. Any other status
+     * is live, or set to go live, and a retranslate is text nobody saw.
+     */
+    public const RETRANSLATE_STATUSES = ['draft', 'pending'];
 
     /**
      * How the site's record states each kind. `slug` is a confirmed address
@@ -239,7 +255,7 @@ final class CadenceReplaceRequest {
             // above has proven this is one of this key's pieces, so saying
             // that much tells the caller nothing it does not own.
             return ['ok' => false, 'code' => 'identifier_mismatch', 'reason' => sprintf(
-                'post %d is not `%s` on this site; it is a different piece this key published',
+                'post %d is not `%s` on this site; it is a different piece this key created',
                 $fields['post_id'], $fields['piece_id'])];
         }
 
@@ -274,14 +290,13 @@ final class CadenceReplaceRequest {
         // ever fires over a post this key reaches that IS the piece named:
         // the hint never answers about somebody else's post, and a guessed
         // identifier on an owned post answers `identifier_mismatch` whatever
-        // its type. Pinned by
-        // `ReplaceRequestTest::test_the_type_scope_cannot_be_asked_about_a_post_that_is_not_the_piece`.
+        // its type.
         if ($post_types !== null && !in_array(get_post_type($fields['post_id']), $post_types, true)) {
             // `/content`'s shape: the key's own scope list, never the type
             // the post is in.
             return ['ok' => false, 'code' => 'existing_post_type_out_of_scope', 'reason' => sprintf(
-                'the piece %s is on a post of a type this key does not publish into; '
-                . 'this key publishes into %s, and nothing was written',
+                'the piece %s is on a post of a type this key does not create in; '
+                . 'this key creates in %s, and nothing was written',
                 $fields['piece_id'], implode(', ', $post_types))];
         }
 
@@ -292,6 +307,17 @@ final class CadenceReplaceRequest {
         $mode = CadenceWpmlMode::refusal('written');
         if ($mode !== null) {
             return $mode;
+        }
+
+        // AND NO RETRANSLATE WHERE THE ROW CANNOT BE HELD. The lock below is
+        // what keeps a publish from landing between the status check and the
+        // write; a table without transactions accepts it and does nothing. A
+        // text confirmation keeps the narrower gap the file header states.
+        if (($fields['confirmation_kind'] ?? 'text') === 'retranslate') {
+            $unsafe = self::not_transactional();
+            if ($unsafe !== null) {
+                return $unsafe;
+            }
         }
 
         // FROM HERE THE ROW IS HELD. Everything above is decided from copies
@@ -310,18 +336,21 @@ final class CadenceReplaceRequest {
         }
 
         try {
-            // The two fields a replacement overwrites, and no others: a
-            // refusal over anything else would refuse work that is safe.
+            // The whole row: the refusals below read only the two fields a
+            // replacement overwrites and the status a retranslate is refused
+            // over (a refusal over anything else would refuse work that is
+            // safe), and `write` puts every column the request did not send
+            // back to what this read holds.
             // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- a prepared SELECT ... FOR UPDATE row lock; no API takes one, and a cached read would defeat the lock.
             $row = $wpdb->get_row($wpdb->prepare(
-                "SELECT post_title, post_content FROM {$wpdb->posts} WHERE ID = %d FOR UPDATE",
+                "SELECT * FROM {$wpdb->posts} WHERE ID = %d FOR UPDATE",
                 $fields['post_id']));
             // Null for a row that is not there and for a read that failed
             // alike, and the answer is the same either way: this connector
             // replaces, and a caller that wanted a post to exist has an
             // endpoint for that.
             if ($row === null) {
-                return self::release($wpdb, self::out_of_scope());
+                return self::release($wpdb, $fields['post_id'], self::out_of_scope());
             }
 
             // AND THE CACHE IS DROPPED THE MOMENT THE ROW IS LOCKED. The read
@@ -354,6 +383,18 @@ final class CadenceReplaceRequest {
             clean_post_cache($fields['post_id']);
             wp_cache_delete($fields['post_id'], 'posts');
 
+            // A RETRANSLATE NEVER LANDS ON A LIVE POST. The client asked for a
+            // new translation and never saw it, so it may replace only a
+            // draft or a pending post. Read from the locked row, so a post
+            // published since the read at the top of `run` is refused too.
+            if (($fields['confirmation_kind'] ?? 'text') === 'retranslate'
+                    && !in_array((string) $row->post_status, self::RETRANSLATE_STATUSES, true)) {
+                return self::release($wpdb, $fields['post_id'], ['ok' => false, 'code' => 'retranslate_live',
+                    'reason' => sprintf('post %d is %s on this site, and a retranslate nobody saw '
+                        . 'replaces only a draft or a pending post; nothing was written',
+                        $fields['post_id'], (string) $row->post_status)]);
+            }
+
             // THE FIFTH CONJUNCT, IN THE SAME CRITICAL SECTION AS ITS WRITE.
             // Asked before the lock, two copies of one confirmed body could
             // both pass it and then both write, the second over the same text
@@ -364,13 +405,11 @@ final class CadenceReplaceRequest {
             // older confirmation. The meta cache is dropped first for the
             // reason the post cache is dropped above; the read that follows is
             // the transaction's first consistent read, taken after the lock.
-            if ($spent !== null) {
-                wp_cache_delete($fields['post_id'], 'post_meta');
-                if (in_array($spent, (array) get_post_meta($fields['post_id'], self::SPENT_META, false), true)) {
-                    return self::release($wpdb, ['ok' => false, 'code' => 'confirmation_spent',
-                        'reason' => sprintf('this confirmation already rewrote post %d; a new rewrite '
-                            . 'needs a new confirmation, and nothing was written', $fields['post_id'])]);
-                }
+            wp_cache_delete($fields['post_id'], 'post_meta');
+            if (in_array($spent, (array) get_post_meta($fields['post_id'], self::SPENT_META, false), true)) {
+                return self::release($wpdb, $fields['post_id'], ['ok' => false, 'code' => 'confirmation_spent',
+                    'reason' => sprintf('this confirmation already rewrote post %d; a new rewrite '
+                        . 'needs a new confirmation, and nothing was written', $fields['post_id'])]);
             }
 
             // AND THE TEXT HAS TO BE THE TEXT THE CALLER SAW. Read from the
@@ -380,13 +419,13 @@ final class CadenceReplaceRequest {
             // cache would be checked against text this site may no longer hold.
             $actual = CadenceRevision::of((string) $row->post_title, (string) $row->post_content);
             if ($actual !== $fields['revision']) {
-                return self::release($wpdb, ['ok' => false, 'code' => 'revision_mismatch',
+                return self::release($wpdb, $fields['post_id'], ['ok' => false, 'code' => 'revision_mismatch',
                     'reason' => sprintf(
                         'post %d holds revision %s on this site, but this replacement is for %s; refusing to overwrite text the caller has not seen',
                         $fields['post_id'], $actual, $fields['revision'])]);
             }
 
-            return self::write($wpdb, $fields, $attested, $spent);
+            return self::write($wpdb, $fields, $attested, $spent, $row);
         } catch (Throwable $e) {
             // Any plugin on the site can hang code on `save_post`, and code
             // that throws inside an open transaction would otherwise leave the
@@ -395,14 +434,53 @@ final class CadenceReplaceRequest {
             // refusal this code cannot honestly describe.
             // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- transaction control has no WordPress API, and must not be cached.
             $wpdb->query('ROLLBACK');
+            CadenceReslugRequest::forget($fields['post_id']);
             throw $e;
         }
     }
 
-    /** Roll the held row back and hand the refusal on unchanged. */
-    private static function release(object $wpdb, array $refusal): array {
+    /**
+     * The refusal of a retranslate on a posts table that is not InnoDB, or
+     * null. A table whose engine the database will not name is refused too.
+     * The reason is read by the site's owner, so it is translatable, unlike
+     * the reasons only a pipeline's operator reads.
+     */
+    private static function not_transactional(): ?array {
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- WordPress has no API for a table's engine, and a cached answer would outlive the repair.
+        $status = $wpdb->get_row($wpdb->prepare('SHOW TABLE STATUS LIKE %s', $wpdb->esc_like($wpdb->posts)));
+        $engine = (string) ($status->Engine ?? '');
+        if (strcasecmp($engine, 'InnoDB') === 0) {
+            return null;
+        }
+        // THE CONVERSION IS THE FIX ONLY FOR AN ENGINE THE DATABASE NAMED: a
+        // table whose engine it did not report may be InnoDB already.
+        if ($engine === '') {
+            /* translators: %s: the name of the database table that holds posts. */
+            $why = sprintf(__('The new translation was not saved, and nothing on your site was changed. Your database did not say which storage engine the table that holds your posts (%s) uses, so this site cannot be sure it can lock a post while updating it. Without that lock, a post published at that very moment could show your visitors a translation nobody has read.', 'cadence-connector'),
+                $wpdb->posts);
+            /* translators: %s: the name of the database table that holds posts. */
+            $fix = sprintf(__('Please ask your hosting provider or your developers to check which storage engine the table %s uses and why the database does not report it. Once it reports InnoDB, ask for the new translation again.', 'cadence-connector'),
+                $wpdb->posts);
+        } else {
+            /* translators: 1: the name of the database table that holds posts, 2: the name of its storage engine, for example MyISAM. */
+            $why = sprintf(__('The new translation was not saved, and nothing on your site was changed. The database table that holds your posts (%1$s) uses the %2$s storage engine, which cannot lock a post while it is being updated. Without that lock, a post published at that very moment could show your visitors a translation nobody has read.', 'cadence-connector'),
+                $wpdb->posts, $engine);
+            /* translators: %s: the name of the database table that holds posts. */
+            $fix = sprintf(__('To fix this, move the table to the InnoDB storage engine. First make a full backup of the database and check that it can be restored. Then, at a quiet time, run this database command: ALTER TABLE `%s` ENGINE=InnoDB; and ask for the new translation again. Warning: this changes your database, and a mistake can lose content or take your site offline. We strongly recommend leaving it to your developers or your hosting provider.', 'cadence-connector'),
+                $wpdb->posts);
+        }
+        return ['ok' => false, 'code' => 'retranslate_not_transactional', 'reason' => $why . ' ' . $fix];
+    }
+
+    /**
+     * Roll the held row back, drop what was cached from it, and hand the
+     * refusal on unchanged: a read after the write cached text never kept.
+     */
+    private static function release(object $wpdb, int $post_id, array $refusal): array {
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- transaction control has no WordPress API, and must not be cached.
         $wpdb->query('ROLLBACK');
+        CadenceReslugRequest::forget($post_id);
         return $refusal;
     }
 
@@ -411,29 +489,87 @@ final class CadenceReplaceRequest {
      *
      * @param array{piece_id: string, post_id: int, revision: string, title: string, content: string} $fields
      */
-    private static function write(object $wpdb, array $fields, array $attested, ?string $spent): array {
-        $id = wp_update_post([
-            'ID'           => $fields['post_id'],
-            'post_title'   => $fields['title'],
-            'post_content' => $fields['content'],
-            // NO `post_status`, AND NO IDENTIFIER. Whether the piece is in
-            // front of the public is not a rewrite's decision: republishing
-            // something a human took down is the same destruction one field
-            // across, and it would be reported as a successful rewrite. The
-            // identifier already on the post is what this request matched
-            // against, so writing it again could only change it.
-        ] + (isset($fields['excerpt']) ? ['post_excerpt' => $fields['excerpt']] : []), true);
+    private static function write(object $wpdb, array $fields, array $attested, string $spent,
+                                  object $row): array {
+        // ONLY THE COLUMNS THE REQUEST SENT ARE WRITTEN (issue 45). Core's
+        // `wp_update_post` merges the stored row and passes all of it through
+        // the save filters -- kses, for a REST request -- so an excerpt the
+        // rewrite never sent came back without its `<iframe>`. The sent title,
+        // content and excerpt still go through them: that is core's check on
+        // new text. Every other column is put back to the bytes the locked
+        // read holds, after the filters and before the row is written; the
+        // modified time is core's to set. SLASHED, because core unslashes
+        // `$data` after this filter: raw bytes would lose every backslash.
+        // HELD FOR THE WHOLE CALL, so a `save_post` hook re-saving this post
+        // is restored too; it touches no other post. What still moves (a hook
+        // writing the row directly) is refused under the lock below.
+        $sent = array_merge(['post_title', 'post_content', 'post_modified', 'post_modified_gmt'],
+                            isset($fields['excerpt']) ? ['post_excerpt'] : []);
+        $restore = static function (array $data, array $postarr) use ($fields, $row, $sent): array {
+            if ((int) ($postarr['ID'] ?? 0) !== $fields['post_id']) {
+                return $data;
+            }
+            foreach (array_keys($data) as $column) {
+                if (!in_array($column, $sent, true) && property_exists($row, $column)) {
+                    $data[$column] = wp_slash($row->$column);
+                }
+            }
+            return $data;
+        };
+        add_filter('wp_insert_post_data', $restore, PHP_INT_MAX, 2);
+        // SLASHED, because core unslashes every field it is handed: text
+        // passed as it is loses each backslash (`1\95` is stored as `195`).
+        try {
+            $id = wp_update_post(wp_slash([
+                'ID'           => $fields['post_id'],
+                'post_title'   => $fields['title'],
+                'post_content' => $fields['content'],
+                // NO `post_status`, AND NO IDENTIFIER. Whether the piece is in
+                // front of the public is not a rewrite's decision: republishing
+                // something a human took down is the same destruction one field
+                // across, and it would be reported as a successful rewrite. The
+                // identifier already on the post is what this request matched
+                // against, so writing it again could only change it.
+            ] + (isset($fields['excerpt']) ? ['post_excerpt' => $fields['excerpt']] : [])), true);
+        } finally {
+            // Gone even when core stopped before the row was written, or threw.
+            remove_filter('wp_insert_post_data', $restore, PHP_INT_MAX);
+        }
 
         // WP_Error, or 0, and neither is an exception -- exactly as on the
         // insert path. Read as an id, `0` is falsy, which is what "no post"
         // looks like everywhere else.
         if (is_wp_error($id)) {
-            return self::release($wpdb, ['ok' => false, 'code' => 'update_failed',
+            return self::release($wpdb, $fields['post_id'], ['ok' => false, 'code' => 'update_failed',
                 'reason' => 'WordPress refused the update: ' . $id->get_error_message()]);
         }
         if (!is_int($id) || $id < 1) {
-            return self::release($wpdb, ['ok' => false, 'code' => 'update_failed',
+            return self::release($wpdb, $fields['post_id'], ['ok' => false, 'code' => 'update_failed',
                 'reason' => 'WordPress returned no post id and no error']);
+        }
+
+        // THE ROW, READ BACK UNDER THE SAME LOCK, MAY DIFFER FROM THE LOCKED
+        // READ ONLY IN THE COLUMNS THIS REQUEST SENT. Anything else that moved
+        // -- a hook on `save_post` writing the row, a filter that ran after
+        // the restoring one -- is text or state nobody confirmed, so the
+        // rewrite is rolled back and the columns are named.
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- the row as this transaction wrote it; a cached read could not show it.
+        $after = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$wpdb->posts} WHERE ID = %d", $id));
+        if ($after === null) {
+            return self::release($wpdb, $fields['post_id'], ['ok' => false, 'code' => 'update_failed',
+                'reason' => 'the post could not be read back after the rewrite, so the rewrite was not kept']);
+        }
+        $moved = [];
+        foreach (get_object_vars($row) as $column => $value) {
+            if (!in_array($column, $sent, true) && property_exists($after, $column)
+                    && (string) $after->$column !== (string) $value) {
+                $moved[] = $column;
+            }
+        }
+        if ($moved !== []) {
+            return self::release($wpdb, $fields['post_id'], ['ok' => false, 'code' => 'update_failed',
+                'reason' => sprintf('saving the rewrite also changed %s, which this request did not send; '
+                    . 'the rewrite was not kept', implode(', ', $moved))]);
         }
 
         // THE CONFIRMATION IS SPENT IN THE SAME TRANSACTION AS THE TEXT, so a
@@ -449,7 +585,7 @@ final class CadenceReplaceRequest {
             update_post_meta($id, $meta, wp_slash($fields[$name]));
             wp_cache_delete($id, 'post_meta');
             if (get_post_meta($id, $meta, true) !== $fields[$name]) {
-                return self::release($wpdb, ['ok' => false, 'code' => 'update_failed',
+                return self::release($wpdb, $fields['post_id'], ['ok' => false, 'code' => 'update_failed',
                     'reason' => sprintf('%s could not be stored, so the rewrite was not kept', $name)]);
             }
         }
@@ -458,9 +594,9 @@ final class CadenceReplaceRequest {
         // kind row with no spent row, which reads as nothing; the other order
         // would leave a spent row with no kind, which reads as `text`.
         $kind = $fields['confirmation_kind'] ?? 'text';
-        if ($spent !== null && (!self::record_kind($id, $spent, $kind)
-                || add_post_meta($id, self::SPENT_META, $spent) === false)) {
-            return self::release($wpdb, ['ok' => false, 'code' => 'update_failed',
+        if (!self::record_kind($id, $spent, $kind)
+                || add_post_meta($id, self::SPENT_META, $spent) === false) {
+            return self::release($wpdb, $fields['post_id'], ['ok' => false, 'code' => 'update_failed',
                 'reason' => 'the confirmation could not be recorded as spent, so the rewrite was not kept']);
         }
 
@@ -476,11 +612,14 @@ final class CadenceReplaceRequest {
              // would be a second chance to disagree with the first.
              'attestation' => $attested['attestation']]
             + (isset($attested['kid']) ? ['attestation_kid' => $attested['kid']] : [])
-            + ($spent !== null ? ['confirmation_kind' => $kind] : []),
+            + ['confirmation_kind' => $kind],
             CadenceRevision::answer($id)
         );
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- transaction control has no WordPress API, and must not be cached.
         $wpdb->query('COMMIT');
+        // Again after the commit: a request running meanwhile can have cached
+        // the old row.
+        CadenceReslugRequest::forget($id);
         return $answer;
     }
 
@@ -490,6 +629,10 @@ final class CadenceReplaceRequest {
      * An absent confirmation names which post it was: `post_adopted` for a
      * post a person wrote, `rewrite_unconfirmed` for one this connector
      * delivered, so the refusal states the branch that fired.
+     *
+     * ASKED BEFORE `identifier_mismatch`: a wrong `piece_id` sent without a
+     * confirmation answers `post_adopted` or `rewrite_unconfirmed`. Only on a
+     * post the key already owns, so nothing new is disclosed.
      *
      * @return array{spent: string}|array{ok: false, code: string, reason: string}
      */
@@ -666,7 +809,7 @@ final class CadenceReplaceRequest {
 
     /** The one sentence every post this key does not reach answers, on this route and on reslug. */
     public const OUT_OF_SCOPE_REASON =
-        'the post_id does not name a post this key published or adopted; nothing was written';
+        'the post_id does not name a post this key created or adopted; nothing was written';
 
     /**
      * WHETHER THIS KEY REACHES THE POST, as one predicate: it exists, this

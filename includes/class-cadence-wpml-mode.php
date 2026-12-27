@@ -50,7 +50,7 @@ final class CadenceWpmlMode {
      * The refusal to answer with, or null when the write may go ahead.
      *
      * @param string $verb what the refused request would have done, for the
-     *                     sentence: `published` or `rewritten`.
+     *                     sentence: `created` or `rewritten`.
      * @return array{ok: false, code: string, reason: string}|null
      */
     public static function refusal(string $verb): ?array {

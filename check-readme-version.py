@@ -7,13 +7,6 @@ plugin header's `Version`. When the two disagree, .org serves whatever tag
 silently ships the wrong code or no code at all. It is the classic .org release
 failure, and nothing about a tree that carries it looks wrong locally.
 
-This repository already refuses one version drift of the same shape:
-tests/PluginTest.php asserts the header's `Version` equals
-`CadenceRestRoute::VERSION`, so a bump that forgot the constant is red. This is
-the other pair, and it lives outside the PHPUnit suite for one reason -- the
-suite is the plugin's REFUSALS, what the code checks before it writes, and this
-checks the repository, not the plugin.
-
 Both values are counted, not just compared: a regex that matched nothing would
 otherwise compare None to None and pass over a file that lost its header.
 """

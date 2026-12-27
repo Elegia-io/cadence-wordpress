@@ -64,25 +64,34 @@ final class CadenceContentRequest {
     public const CREATED_META = '_cadence_created';
 
     /**
-     * The statuses this endpoint means, and no others.
+     * The statuses this endpoint places, and no others: NONE OF THEM IS LIVE.
      *
-     * WordPress accepts ANY string as a post status and stores it. A typo, or
-     * `auto-draft`, or `inherit`, produces a row that exists and appears in no
-     * query and on no admin screen -- content that was published as far as the
-     * caller knows and is nowhere as far as anyone else does.
+     * The customer publishes in WordPress. The AI Act art. 50(4)
+     * editorial-responsibility exemption rests on a human approving each piece
+     * before it goes live, and this connector holds no record of that approval
+     * (Elegia-io/cadence#2070), so `publish`, `future` and `private` are
+     * refused as `status_not_allowed`. An allowlist, and also the guard it
+     * always was: WordPress accepts ANY string as a post status and stores it,
+     * and a typo or `auto-draft` produces a row no query and no screen shows.
      */
-    public const STATUSES = ['draft', 'pending', 'publish'];
+    public const STATUSES = ['draft', 'pending'];
+
+    /** The code a status outside `STATUSES` is refused with. */
+    public const STATUS_REFUSAL = 'status_not_allowed';
 
     /**
      * Every code `run` can refuse with. Published for the same reason the
      * linker's is: so the REST layer can be tested for covering all of them
      * rather than for covering the ones its own tests happened to name.
      */
-    public const REFUSAL_CODES = ['bad_request', 'capability_mismatch',
+    public const REFUSAL_CODES = ['bad_request', self::STATUS_REFUSAL, 'capability_mismatch',
                                  'unsupported_language', 'post_type_out_of_scope',
                                  'existing_post_type_out_of_scope', 'insert_failed',
-                                 CadenceAttestation::CODE,
-                                 CadenceWpmlMode::ON, CadenceWpmlMode::UNKNOWN];
+                                 CadenceAttestation::CODE, 'publish_wrong_site', 'publish_expired',
+                                 CadenceAttestation::SPENT_CODE, 'spend_failed',
+                                 CadenceWpmlMode::ON, CadenceWpmlMode::UNKNOWN,
+                                 CadenceLanguageDeclaration::POLYLANG_REFUSAL,
+                                 'language_disagreement'];
 
     /**
      * @param array    $body       the JSON body, already decoded
@@ -129,9 +138,18 @@ final class CadenceContentRequest {
             return ['ok' => false, 'code' => 'bad_request', 'reason' => $fields];
         }
 
+        // NOTHING GOES LIVE FROM HERE (see `STATUSES`). Before the attestation
+        // and before the piece lookup, so no branch -- the idempotent repeat
+        // included -- reads a live status as anything but this refusal.
+        if (!in_array($fields['status'], self::STATUSES, true)) {
+            return ['ok' => false, 'code' => self::STATUS_REFUSAL,
+                    'reason' => sprintf('status must be one of %s: the connector places drafts and the customer '
+                                        . 'publishes in WordPress', implode(', ', self::STATUSES))];
+        }
+
         // THE ATTESTATION, AND IT RUNS HERE.
         //
-        // AFTER `validate` AND BEFORE EVERYTHING ELSE. After, because the
+        // AFTER `validate` AND THE STATUS CHECK, BEFORE EVERYTHING ELSE. After, because the
         // signed set has to exist before there are bytes to verify and because
         // an absent or non-string field is this connector's own `bad_request`
         // decided on its own grounds -- folding it in would answer 403
@@ -159,6 +177,12 @@ final class CadenceContentRequest {
                     'reason' => $attested['reason'],
                     'attestation_branch' => $attested['branch']];
         }
+        // WHICH SITE, WHEN, AND ONCE: signed (or, on an exempt key, sent), so a
+        // captured body neither serves on another site nor again later.
+        $refused = self::admit($fields);
+        if ($refused !== null) {
+            return $refused;
+        }
 
         // AUTHORISATION FIRST, AND BEFORE THE SITE IS ASKED ANYTHING.
         //
@@ -181,7 +205,7 @@ final class CadenceContentRequest {
         // reach that type, and says nothing about whether the type exists.
         if ($post_types !== null && !in_array($fields['post_type'], $post_types, true)) {
             return ['ok' => false, 'code' => 'post_type_out_of_scope', 'reason' => sprintf(
-                'this key publishes into %s, and the request names %s; nothing was created',
+                'this key creates in %s, and the request names %s; nothing was created',
                 implode(', ', $post_types), $fields['post_type'])];
         }
 
@@ -196,28 +220,17 @@ final class CadenceContentRequest {
         // AND IT IS A TYPE THIS PLUGIN MAY EVER PUBLISH INTO -- ASKED ONLY
         // NOW, AFTER `post_type_exists`, so an unregistered type still
         // answers `bad_request` above and never this. `CadenceKey::is_content_type`
-        // refuses `revision` and `attachment` whatever the scope, and, only
-        // for a null (wide) scope, a registered type that is not publicly
-        // viewable -- a plugin's own type registered `public => false`, which
-        // a scoped key names deliberately and this must not then refuse.
-        // THE SAME CODE AND, where the key is scoped, the SAME SENTENCE as
-        // the scope check above: replace and link refuse the identical fact
-        // one field later, and creating a piece a later `/content/replace` or
-        // `/translation-group` could never reach is the same failure one
-        // route earlier.
+        // has the rule, and naming a type on the key does not widen it.
+        // THE SAME CODE as the scope check above: replace and link refuse the
+        // identical fact one field later, and creating a piece a later
+        // `/content/replace` or `/translation-group` could never reach is the
+        // same failure one route earlier.
         if (!CadenceKey::is_content_type($fields['post_type'], $post_types)) {
-            // NEITHER SENTENCE NAMES THE REQUEST'S TYPE A SECOND TIME IN THE
-            // NULL BRANCH -- both are ONE FIXED STRING per key configuration,
-            // so nothing about the refusal varies with which type triggered
-            // it, and the null branch states the fix: a key issued before
-            // the scope field existed reaches any viewable type, and naming
-            // the type explicitly is what makes a non-viewable one reachable
-            // too (`CadenceKey::is_content_type`'s own docblock has the rule).
-            return ['ok' => false, 'code' => 'post_type_out_of_scope', 'reason' => $post_types !== null
-                ? sprintf('this key publishes into %s, and the request names %s; nothing was created',
-                    implode(', ', $post_types), $fields['post_type'])
-                : 'a type that is not registered as public content has to be named in the key\'s '
-                    . 'post-type scope before this connector will publish into it; nothing was created'];
+            // ONE FIXED STRING, so nothing about the refusal varies with which
+            // type triggered it.
+            return ['ok' => false, 'code' => 'post_type_out_of_scope', 'reason' =>
+                    'this connector creates posts only in a type the site shows publicly and that has a '
+                    . 'title and an editor, whatever types the key names; nothing was created'];
         }
 
         // BEFORE ANYTHING IS WRITTEN. A declaration that disagrees with the
@@ -227,10 +240,27 @@ final class CadenceContentRequest {
         if ($languages['ok'] !== true) {
             return ['ok' => false, 'code' => $languages['code'], 'reason' => $languages['reason']];
         }
+        // NOR IN A TYPE POLYLANG DOES NOT TRANSLATE, on a site declared
+        // multilingual: the post would hold no language to read back. Asked
+        // here because `verify` is not told the type.
+        if ($languages['multilingual'] && CadenceLanguages::backend() === CadenceLanguages::POLYLANG
+                && CadenceLanguageDeclaration::untranslated($fields['post_type'])) {
+            return ['ok' => false, 'code' => 'capability_mismatch', 'reason' => sprintf(
+                'Polylang does not translate the post type %s on this site, so the piece cannot be placed '
+                . 'as %s; enable that type in Polylang\'s settings under "Custom post types and '
+                . 'Taxonomies". Nothing was created', $fields['post_type'], $fields['language'])];
+        }
+        // NOR ON A POLYLANG SITE DECLARED MONOLINGUAL IN ANY LANGUAGE BUT ITS
+        // DEFAULT, which is where Polylang files a post nothing moves.
+        $polylang = $languages['multilingual'] ? null
+            : CadenceLanguageDeclaration::polylang_refusal($fields['language']);
+        if ($polylang !== null) {
+            return $polylang;
+        }
         // AND NOT WHILE WPML WOULD TRANSLATE THE PIECE BY ITSELF. Before the
         // repeat lookup and before any write; after the declaration, which has
         // already asked whether WPML is here.
-        $mode = CadenceWpmlMode::refusal('published');
+        $mode = CadenceWpmlMode::refusal('created');
         if ($mode !== null) {
             return $mode;
         }
@@ -244,7 +274,33 @@ final class CadenceContentRequest {
 
         // SCOPED TO THE ASKING KEY, so this branch cannot answer with a post
         // the key may not act on -- see `find_by_external_id`.
-        $existing = self::find_by_external_id($fields['piece_id'], $key_id);
+        $mine = self::find_by_external_id($fields['piece_id'], $key_id);
+        // AND ONLY IN THE ASKED LANGUAGE. A translation or a clone can carry a
+        // copy of the identifier, so the first match may be another language's
+        // post (cadence-wordpress#65). Failing that, a post of a type that is
+        // not translated at all, which has no language to differ in.
+        $existing = null;
+        $held = [];
+        foreach ($mine as $id) {
+            if (self::placed($id, 'post_' . get_post_type($id), $fields['language'], $multilingual, false)
+                    === [$fields['language']]) {
+                [$existing, $held] = [$id, [$fields['language']]];
+                break;
+            }
+        }
+        foreach ($existing === null ? $mine : [] as $id) {
+            if (CadenceLanguageDeclaration::untranslated((string) get_post_type($id))) {
+                $existing = $id;
+                break;
+            }
+        }
+        // REFUSED, NOT CREATED: the identifier is taken, and a second post
+        // under it is the duplicate this class exists to prevent.
+        if ($existing === null && $mine !== []) {
+            return ['ok' => false, 'code' => 'language_disagreement', 'reason' => sprintf(
+                'the piece %s is already on this site, but not on a post the site holds as %s; '
+                . 'nothing was created or changed', $fields['piece_id'], $fields['language'])];
+        }
         if ($existing !== null) {
             // AND THE FOUND POST'S TYPE IS INSIDE THE KEY'S SCOPE TOO, or the
             // scope is enforced on creation and abandoned on the repeat: a key
@@ -265,23 +321,28 @@ final class CadenceContentRequest {
             // correcting a `post_type` field that is already right.
             if ($post_types !== null && !in_array(get_post_type($existing), $post_types, true)) {
                 return ['ok' => false, 'code' => 'existing_post_type_out_of_scope', 'reason' => sprintf(
-                    'the piece %s is already on a post of a type this key does not publish into; '
-                    . 'this key publishes into %s, and nothing was created or changed',
+                    'the piece %s is already on a post of a type this key does not create in; '
+                    . 'this key creates in %s, and nothing was created or changed',
                     $fields['piece_id'], implode(', ', $post_types))];
+            }
+            // AND IS A TYPE THIS PLUGIN MAY ACT ON AT ALL: a key with no list
+            // reaches no further on a repeat than it does when creating.
+            if (!CadenceKey::is_content_type((string) get_post_type($existing), $post_types)) {
+                return ['ok' => false, 'code' => 'existing_post_type_out_of_scope', 'reason' => sprintf(
+                    'the piece %s is already on a post of a type this plugin does not publish into; '
+                    . 'nothing was created or changed', $fields['piece_id'])];
             }
             // NEITHER A SECOND POST NOR A REWRITE OF THE FIRST. The identifier
             // means "this piece"; a body that differs under it means the caller
             // believes it is publishing something new, and the live article is
             // not this code's to overwrite on that belief.
-            // ASKED, NEVER WRITTEN. This post already exists, and
-            // `CadenceLanguageDeclaration::record` would hand it a new trid,
-            // which WPML documents as dropping every translation relation the
-            // post has -- including ones a human made by hand. So the repeat
-            // reports the language the site HOLDS, which is also how a caller
-            // discovers a post that predates the language ever being recorded.
+            // NOTHING IS WRITTEN. This post already exists, and
+            // `CadenceLanguageDeclaration::record` would drop every translation
+            // relation the post has, on either plugin -- including ones a human
+            // made by hand. `$held` is what
+            // the site said above: empty for an untranslated type.
             $answer = ['ok' => true, 'created' => false, 'post_id' => $existing,
-                       'report' => self::report($fields, $existing, $unsupported,
-                           self::placed($existing, $element_type, $fields['language'], $multilingual, false))]
+                       'report' => self::report($fields, $existing, $unsupported, $held)]
                       + self::attested($attested);
             // WITH THE REVISION THE POST ACTUALLY HOLDS, which is how a caller
             // whose body no longer matches the site finds that out -- and how
@@ -345,7 +406,9 @@ final class CadenceContentRequest {
             $postarr['post_author'] = $author;
         }
 
-        $id = wp_insert_post($postarr, true);
+        // SLASHED, because core unslashes every field it is handed,
+        // `meta_input` included: text passed as it is loses each backslash.
+        $id = wp_insert_post(wp_slash($postarr), true);
 
         // WP_Error, or 0, and neither is an exception. Read as an id, `0` is
         // falsy -- which is also what "no post" looks like everywhere else, so
@@ -396,7 +459,7 @@ final class CadenceContentRequest {
      * `[$fields['language']]`, the request's own language handed back, which is
      * that same unearned report one field over: it agreed with the caller by
      * construction and could not disagree with the site. It now comes
-     * from `placed()`, which asks WPML.
+     * from `placed()`, which asks the translation plugin.
      *
      * @param array{piece_id: string, language: string} $fields
      * @param list<string> $unsupported
@@ -408,11 +471,20 @@ final class CadenceContentRequest {
         // distinct from an inactive one: the site has this language, the piece
         // simply is not in it. Without this an empty `placed` would carry no
         // reason anywhere in the reply.
-        $not_recorded = !in_array($fields['language'], $placed, true)
-            ? [[$fields['language'], sprintf(
-                'this piece was published but WPML does not hold it as %s, so it is not readable '
-                . 'as that language on this site', $fields['language'])]]
-            : [];
+        $not_recorded = [];
+        if (!in_array($fields['language'], $placed, true)) {
+            $reason = sprintf(
+                'this piece was created but the site does not hold it as %s, so it is not readable '
+                . 'as that language on this site', $fields['language']);
+            $type = (string) get_post_type($post_id);
+            // The advice is Polylang's; WPML's own types are not it.
+            if (CadenceLanguages::backend() === CadenceLanguages::POLYLANG
+                    && CadenceLanguageDeclaration::untranslated($type)) {
+                $reason .= sprintf('; Polylang does not translate the post type %s, so enable it in '
+                    . 'Polylang\'s settings and set this post\'s language', $type);
+            }
+            $not_recorded = [[$fields['language'], $reason]];
+        }
         return [
             'piece_id' => $fields['piece_id'],
             'post_id'  => $post_id,
@@ -424,7 +496,7 @@ final class CadenceContentRequest {
             // served never reached the insert.
             'refused'  => array_merge(
                 array_map(static fn (string $code): array => [$code, sprintf(
-                    'this site has no active WPML language %s, so nothing was placed in it', $code
+                    'the language %s is not active on this site, so nothing was placed in it', $code
                 )], $unsupported),
                 $not_recorded
             ),
@@ -435,12 +507,15 @@ final class CadenceContentRequest {
     /**
      * WHICH LANGUAGES THIS PIECE IS ACTUALLY IN, asked of the site.
      *
-     * A monolingual site has no WPML to ask and exactly one language, and the
-     * declaration check has already established both, so the request's language
-     * is the site's answer there. It is NOT a fallback for a multilingual site
+     * A monolingual site without Polylang has nothing to ask; the declaration
+     * check has already refused any language but the site locale's, so the
+     * request's language is the site's answer there. It is NOT a fallback for a multilingual site
      * that fails to answer: that is the case this whole change exists to stop
-     * reporting as a success.
+     * reporting as a success. A site declared monolingual is only ever read,
+     * Polylang or not.
      *
+     * @param bool $multilingual what the request declares; `backend()` says
+     *        which plugin answers.
      * @param bool $record true on the create path, which writes the language;
      *        false on the repeat, which must only read -- see the call sites.
      * @return list<string>
@@ -448,11 +523,12 @@ final class CadenceContentRequest {
     private static function placed(int $post_id, string $element_type, string $language,
                                    bool $multilingual, bool $record): array {
         if (!$multilingual) {
-            return [$language];
+            return CadenceLanguages::backend() === null
+                || CadenceLanguages::language_of($post_id, $element_type) === $language ? [$language] : [];
         }
         $held = $record
             ? CadenceLanguageDeclaration::record($post_id, $element_type, $language)
-            : CadenceLanguageDeclaration::stored_language($post_id, $element_type);
+            : CadenceLanguages::language_of($post_id, $element_type);
         return $held === null ? [] : [$held];
     }
 
@@ -488,6 +564,22 @@ final class CadenceContentRequest {
         return $out;
     }
 
+    /** The site, window and spend checks, in that order; null when all three pass. */
+    private static function admit(array $fields): ?array {
+        if ($fields['site'] !== CadenceAttestation::site()) {
+            return ['ok' => false, 'code' => 'publish_wrong_site',
+                    'reason' => 'the request was signed for another site; nothing was written'];
+        }
+        $at = CadenceAdoptRequest::issued_at($fields['issued_at']);
+        $now = time();
+        if ($at === null || abs($now - $at) > CadenceAdoptRequest::WINDOW) {
+            return ['ok' => false, 'code' => 'publish_expired', 'reason' => sprintf(
+                'issued_at is not a UTC ISO-8601 time within %d seconds of this site\'s clock; nothing was written',
+                CadenceAdoptRequest::WINDOW)];
+        }
+        return CadenceAttestation::spend('/content', $fields, $now);
+    }
+
     private static function validate(array $body) {
         // `external_id` is what 0.1.0 called it. Accepted, because a released
         // connector is installed on sites this repository does not control and
@@ -496,16 +588,13 @@ final class CadenceContentRequest {
         if (!isset($body['piece_id']) && isset($body['external_id'])) {
             $body['piece_id'] = $body['external_id'];
         }
-        foreach (['piece_id', 'language', 'post_type', 'status', 'title', 'content'] as $key) {
+        foreach (['piece_id', 'language', 'post_type', 'status', 'title', 'content', 'site', 'issued_at'] as $key) {
             if (!isset($body[$key]) || !is_string($body[$key])) {
                 return sprintf('%s must be present and a string', $key);
             }
         }
         if (trim($body['piece_id']) === '') {
             return 'piece_id must not be blank; it is what makes a retry safe';
-        }
-        if (!in_array($body['status'], self::STATUSES, true)) {
-            return sprintf('status must be one of %s', implode(', ', self::STATUSES));
         }
         // WHETHER THE SITE HAS THIS POST TYPE IS NOT ASKED HERE. It is a read
         // of the client's site and it happens in `run`, after the key's own
@@ -519,11 +608,14 @@ final class CadenceContentRequest {
             'status'      => $body['status'],
             'title'       => $body['title'],
             'content'     => $body['content'],
+            'site'        => $body['site'],
+            'issued_at'   => $body['issued_at'],
         ];
     }
 
     /**
-     * THE POST THIS KEY ALREADY HAS UNDER THIS IDENTIFIER, or null.
+     * EVERY POST THIS KEY ALREADY HAS UNDER THIS IDENTIFIER, in any language;
+     * the caller picks by language.
      *
      * SCOPED TO THE ASKING KEY, AND THAT IS THE FIX RATHER THAN A REFUSAL
      * BOLTED ON AFTERWARDS. `piece_id` is the CALLER's name for its own piece:
@@ -551,8 +643,10 @@ final class CadenceContentRequest {
      * then refuse it here, leaving this key unable to find its OWN post behind
      * another tenant's row -- which is the duplicate again, arrived at by a
      * different route.
+     *
+     * @return list<int>
      */
-    private static function find_by_external_id(string $piece_id, ?string $key_id): ?int {
+    private static function find_by_external_id(string $piece_id, ?string $key_id): array {
         $found = get_posts([
             // EVERY POST TYPE THIS SITE REGISTERS, named explicitly rather
             // than `'any'`. `'any'` is a WP_Query SPECIAL CASE that excludes
@@ -582,11 +676,9 @@ final class CadenceContentRequest {
             'posts_per_page' => -1,
             'no_found_rows'  => true,
         ]);
-        foreach ($found as $id) {
-            if (CadenceKey::created_by((int) $id, $key_id)) {
-                return (int) $id;
-            }
-        }
-        return null;
+        return array_values(array_filter(
+            array_map('intval', $found),
+            static fn (int $id): bool => CadenceKey::created_by($id, $key_id)
+        ));
     }
 }

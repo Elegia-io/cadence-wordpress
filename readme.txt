@@ -1,35 +1,37 @@
 === Cadence Connector ===
 Contributors: elegiaio
-Tags: rest-api, wpml, multilingual, publishing, translation
+Tags: rest-api, wpml, multilingual, drafts, translation
 Requires at least: 6.5
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.16.0
+Stable tag: 0.20.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Receives articles from Cadence, Elegia's content system, as WordPress drafts, with each language version linked as a WPML translation.
+Receives articles from Cadence, Elegia's content system, as WordPress drafts, with each language version linked as a WPML or Polylang translation.
 
 == Description ==
 
 Cadence is Elegia's content system. It drafts, translates and reviews articles
 in a brand's own voice, starting from what the brand has already published.
 This plugin is how those articles reach your site: Cadence sends each finished
-piece to WordPress, usually as a draft for you to review, and links its
-language versions as WPML translations so nobody has to do it by hand.
+piece to WordPress as a draft for you to review and publish, and links its
+language versions as WPML or Polylang translations so nobody has to do it by hand.
 
-WPML has no documented REST endpoint for creating or linking translated posts,
-so the language variants of a piece never become each other's translations
-without somebody linking them by hand. This plugin exposes an endpoint that
-writes that relationship through WPML's own `wpml_set_element_language_details`
-action, plus endpoints to publish a piece and to replace one it published.
+Neither WPML nor free Polylang documents a REST endpoint for creating or linking
+translated posts, so the language variants of a piece never become each other's
+translations without somebody linking them by hand. This plugin exposes an
+endpoint that writes that relationship through WPML's own
+`wpml_set_element_language_details` action or Polylang's
+`pll_save_post_translations` function, plus endpoints to create a piece as a draft or pending post and to replace one it
+created.
 
 Callers authenticate with a connector key issued on the settings screen, not as
 a WordPress user, and every request carries an Ed25519 signature over its own
-bytes: the key says a caller may publish here, the signature says this body is
+bytes: the key says a caller may write here, the signature says this body is
 the one that caller composed. A request that disagrees with the site's state
 is refused rather than reconciled: a duplicate identifier, a language the site
-does not run, a post this key did not publish.
+does not run, a post this key did not create.
 
 Nothing else is added: no post types, no front-end output, no telemetry, and no
 network requests of its own. The plugin never calls out; it only answers.
@@ -38,8 +40,17 @@ The translation-linking endpoint supports WPML 4.5 or newer. The plugin checks
 that WPML's translation hooks are present, not which WPML version is installed,
 so an older WPML is not refused, but it is outside the supported range. Only
 WPML's core plugin is used, not the String Translation or Translation Management
-add-ons. Monolingual sites run the same plugin with no WPML; which one a site
-is must be declared in the request rather than detected here.
+add-ons.
+
+Polylang free 3.9 or later is supported; Polylang Pro is not needed. The plugin
+checks that Polylang is there, not which version is installed. A post type other
+than posts and pages must be enabled for translation in Polylang's settings.
+Free Polylang does not let two languages share a slug. The language in a
+subdirectory of the URL is supported; a subdomain or a domain per language has
+not been tested. A site with WPML and Polylang both active is refused.
+
+Monolingual sites run the same plugin with neither. Whether a site is
+multilingual must be declared in the request rather than detected here.
 
 Source, full endpoint reference and the security model:
 https://github.com/Elegia-io/cadence-wordpress
@@ -48,10 +59,10 @@ https://github.com/Elegia-io/cadence-wordpress
 
 1. Install through **Plugins → Add New**, or upload the plugin directory to
    `wp-content/plugins/`.
-2. Activate it. The seven endpoints go live under `/wp-json/cadence/v1/`.
+2. Activate it. The ten endpoints go live under `/wp-json/cadence/v1/`.
 3. Go to **Settings → Cadence Connector** and issue a connector key: give it a
    label naming the tenant, tick the capabilities it needs, choose the byline
-   its posts carry and the post types it may publish into.
+   its posts carry and the post types it may create posts in.
 4. The key is shown once and never again; the site stores only a SHA-256 of it.
    Callers present it as an `X-Cadence-Key` header.
 
@@ -63,18 +74,104 @@ No. It answers requests and makes none of its own. It has no update-fetching
 code of its own either: updates arrive through WordPress.org like any other
 hosted plugin.
 
-= Does it need WPML? =
+= Does it need WPML or Polylang? =
 
-Only the translation-linking endpoint does, and it supports WPML 4.5 or newer.
-Publishing and replacing work on a monolingual site with no WPML installed.
+Only a multilingual site does: WPML 4.5 or newer, or Polylang 3.9 or later.
+Creating drafts and replacing work on a monolingual site with neither. There, a
+piece must be in the language of the site's locale.
+
+= Can I run WPML and Polylang together? =
+
+No. Each keeps its own record of a post's language, so the connector refuses
+to create or link while both are active.
 
 = Does it work with WPML's "Translate Everything Automatically"? =
 
-No. The connector refuses to publish or replace a post while WPML's
+No. The connector refuses to create or replace a post while WPML's
 "Translate Everything Automatically" mode is on, because WPML would then
-machine-translate each piece by itself. Switch the mode off in WPML to publish.
+machine-translate each piece by itself. Switch the mode off in WPML first.
 
 == Changelog ==
+
+= 0.20.0 =
+* Polylang (free, 3.9 or later) is supported: a piece can be placed
+  as a draft in any enabled language, translations are linked, and reading, adopting, releasing
+  and deleting work as they do with WPML. WPML and Polylang active together
+  are refused.
+* With neither WPML nor Polylang, `/content` accepts only the language of the
+  site's locale and refuses any other (`unsupported_language`). Check the site
+  language under **Settings → General** before upgrading.
+* A repeated `/content` request is answered only with a post in the asked
+  language; otherwise it is refused (`language_disagreement`).
+* A page, or a post of another hierarchical type, can be adopted only after an
+  administrator picks **Offer to Cadence** for it.
+* A key works only on post types that are viewable and support a title and an
+  editor. This also applies to keys already issued.
+* A `retranslate` on a posts table that is not InnoDB is refused
+  (`retranslate_not_transactional`).
+* Refusals name only the posts the key can read, and no translation group
+  numbers. Another key's adoption in progress is no longer disclosed.
+* Ships `wpml-config.xml`, so WPML does not copy the connector's post meta to
+  translations.
+* A slug change now fires `post_updated`, so SEO and redirect plugins learn the
+  new address. A refused write no longer leaves the unsaved text in the cache.
+* Deleting the plugin removes its rows from the options table and every page
+  offer.
+
+= 0.19.0 =
+* Every endpoint now answers only over HTTPS. A request over plain HTTP is
+  refused (`https_required`, 403) and nothing is read or written. Behind a
+  proxy that ends TLS, see the README before upgrading.
+* `/content` and `/translation-group` now require the signed body to name
+  this site and a time (`site`, `issued_at`), like the other endpoints. Upgrade
+  the sending service and this plugin together: each refuses the other's
+  older requests.
+* A signed request is served once. The same request sent again within its
+  five-minute window is refused (`request_spent`, 409); a retry signs again.
+* The unsigned-publish exemption now lapses 30 days after it is ticked
+  (`exempt_expired`). The settings page shows when.
+* A slug change (`/content/reslug`) now writes the slug and nothing else. It
+  used to save the whole post again, and WordPress's HTML filter then removed
+  markup it does not allow from the title, content and excerpt: an embedded
+  map, booking form or Custom HTML block was lost on a slug change. The post's
+  "last modified" time no longer changes on a slug change.
+* A slug that WordPress cleans down to nothing (`!!!`) is now refused
+  (`bad_reslug`) instead of being replaced by one made from the title.
+* A replace (`/content/replace`) now writes only the title, content and, when
+  sent, the excerpt. An excerpt it does not send is no longer passed through the
+  HTML filter, and keeps its backslashes. If something else on the site changes
+  any other field of the post while the replace is saved, the replace is
+  refused (`update_failed`) and nothing is written.
+
+= 0.18.0 =
+* A replace that carries a `retranslate` confirmation (the client asked for a
+  new translation and has not seen it) now changes only a draft or a pending
+  post. On a published, scheduled, private or any other post it is refused
+  (`retranslate_live`, 403) and nothing is written. A replace whose
+  confirmation is `text` works as before.
+* The read endpoint (`/content/read`) now returns the post's `post_status`.
+
+= 0.17.1 =
+* Fixes backslashes being dropped from posts the connector writes. Creating a
+  post (`/content`) and replacing one (`/content/replace`) now keep every
+  backslash in the title, content, excerpt and piece identifier: `1\95` used
+  to be saved as `195`. A slug change (`/content/reslug`) now passes its slug
+  to WordPress the same way; WordPress still removes backslashes from slugs.
+* A post created before this fix was saved with any backslash in its piece
+  identifier dropped. A retry of that request no longer finds the post and
+  creates a second one, so check for a duplicate if your identifiers hold `\`.
+* The connector's tests now check the delete route's signing format against
+  the sending service's own example.
+
+= 0.17.0 =
+* The connector now only creates drafts and pending posts. A request to publish
+  is refused (`status_not_allowed`, 403), and so is any other status. You
+  publish in WordPress.
+
+= 0.16.1 =
+* Tested with WordPress 7.2.
+* Fixes a PHP 8.6 deprecation (null array offset) when the connector refuses a
+  request with no error code.
 
 = 0.16.0 =
 * Publishing and replacing refuse while WPML's "Translate Everything
@@ -178,3 +275,11 @@ machine-translate each piece by itself. Switch the mode off in WPML to publish.
   plan's own bytes, as the publishing and replacing routes already did.
 * Connector keys carry the post types they may reach; a key that no longer
   publishes a type no longer links it either.
+
+== Upgrade Notice ==
+
+= 0.20.0 =
+Adds Polylang. Without WPML or Polylang, a piece must now be in the site's language. Pages must be offered before adoption. Keys no longer work on post types without a title, editor or public view. A retranslate needs InnoDB.
+
+= 0.19.0 =
+The site must answer over HTTPS, and the Cadence sending service must be on its matching release: each refuses the other's older requests. Upgrade both together.

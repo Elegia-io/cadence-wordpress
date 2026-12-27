@@ -35,12 +35,22 @@ final class CadenceAdoptRequest {
     /** The audit record: which key adopted the post, when, and what it was before. */
     public const ADOPTED_META = '_cadence_adopted';
 
+    /**
+     * An administrator's offer of a page for adoption. The value is the post's
+     * own id, so a post that copied the row from another is not offered. Only
+     * `set_offer` writes it, from wp-admin: no route does, and it is not
+     * registered for core's REST API, which leaves protected meta out.
+     */
+    public const OFFERED_META = '_cadence_offered';
+
     /** Every code `run` and `preview` can refuse with, in the order they are checked. */
     public const REFUSAL_CODES = [
         'bad_adoption',
         CadenceAttestation::CODE,
         'adopt_wrong_site',
         'adopt_expired',
+        CadenceAttestation::SPENT_CODE,
+        'spend_failed',
         'adopt_link_unresolved',
         'wpml_unavailable',
         'adopt_types_unscoped',
@@ -64,6 +74,8 @@ final class CadenceAdoptRequest {
         CadenceAttestation::CODE,
         'adopt_wrong_site',
         'adopt_expired',
+        CadenceAttestation::SPENT_CODE,
+        'spend_failed',
         'wpml_unavailable',
         'not_adopted',
         'post_already_identified',
@@ -78,7 +90,8 @@ final class CadenceAdoptRequest {
     /** The one sentence `adopt_post_out_of_scope` carries. It names no id. */
     public const OUT_OF_SCOPE_REASON =
         'the post is not one this key may adopt: it is absent, of a type or in a state this key may not '
-        . 'adopt, one of the site\'s own pages, or already another key\'s; nothing was written';
+        . 'adopt, a page (or a post of another hierarchical type) that no administrator has offered to '
+        . 'Cadence in wp-admin, or already another key\'s; nothing was written';
 
     /** The one sentence a key's release carries for a post it did not adopt. It names no id. */
     public const NOT_ADOPTED_REASON =
@@ -90,9 +103,6 @@ final class CadenceAdoptRequest {
      * and any status a plugin registers.
      */
     public const STATUSES = ['publish', 'draft', 'pending', 'future', 'private'];
-
-    /** The options naming the site's own pages, which nothing here reaches. */
-    public const SITE_PAGES = ['page_on_front', 'page_for_posts', 'wp_page_for_privacy_policy'];
 
     /** How far `issued_at` may be from this site's clock, either way, in seconds. */
     public const WINDOW = 300;
@@ -145,7 +155,13 @@ final class CadenceAdoptRequest {
         $claims = [self::claim_name_post($post_id), self::claim_name_piece($piece_id, $key_id)];
         $held = [];
         foreach ($claims as $name) {
-            if (!self::claim($name)) {
+            if (!self::claim($name, $key_id)) {
+                // THE POST CLAIM IS EVERY KEY'S, so only its own holder is told
+                // it is busy. The piece claim is per key: with the post claim
+                // held, its holder is this key.
+                if ($held === [] && self::claim_holder($name) !== $key_id && !self::mine_now($post_id, $key_id)) {
+                    return self::out_of_scope();
+                }
                 self::release_claims($held);
                 return self::refuse('adopt_busy', sprintf(
                     'another adoption holds post %d or this piece right now; nothing was written', $post_id));
@@ -158,16 +174,24 @@ final class CadenceAdoptRequest {
         // table itself for the same reason.
         wp_cache_delete($post_id, 'posts');
         wp_cache_delete($post_id, 'post_meta');
+        if (self::identified($post_id) && !self::mine($post_id, $key_id)) {
+            self::release_claims($held);
+            return self::out_of_scope();
+        }
         if (self::identified($post_id) || self::piece_elsewhere($piece_id, $post_id, $key_id)) {
             self::release_claims($held);
             return self::refuse('adopt_busy', sprintf(
                 'another adoption reached post %d or this piece while this one was being checked; '
                 . 'nothing was written', $post_id));
         }
-        // Rows 7 to 9 again, on a fresh read: the post's type, status or
-        // password may have changed since they were checked.
+        // Rows 7 to 10 again, on a fresh read: the post's type, status,
+        // password or offer may have changed since they were checked. The
+        // line above cached the meta again, so it is dropped again.
+        wp_cache_delete($post_id, 'post_meta');
+        // `admits` does not ask the offer of a post that carries rows, so one
+        // that gained them since the line above is refused here.
         $fresh = self::admits($post_id, $post_types, $key_id);
-        if ($fresh === null) {
+        if ($fresh === null || self::identified($post_id)) {
             self::release_claims($held);
             return self::out_of_scope();
         }
@@ -200,29 +224,37 @@ final class CadenceAdoptRequest {
             return self::refuse('adopt_failed', sprintf(
                 'this site would not open a transaction for post %d; nothing was written', $post_id));
         }
-        $record = wp_json_encode([
-            'at'           => gmdate('Y-m-d\TH:i:s\Z'),
-            'key'          => $key_id,
-            'kid'          => $kid,
-            'prior_status' => $checked['post']->post_status,
-            'prior_trid'   => $checked['trid'],
-        ]);
-        $rows = [self::ADOPTED_META => $record, CadenceContentRequest::KEY_META => $key_id,
-                 CadenceContentRequest::META => $piece_id];
-        $written = [];
-        foreach ($rows as $meta => $value) {
-            if (!is_string($value) || add_post_meta($post_id, $meta, wp_slash($value), true) === false) {
-                break;
+        // A meta hook that throws must not leave the transaction open, nor the
+        // uncommitted rows cached.
+        try {
+            $record = wp_json_encode([
+                'at'           => gmdate('Y-m-d\TH:i:s\Z'),
+                'key'          => $key_id,
+                'kid'          => $kid,
+                'prior_status' => $checked['post']->post_status,
+                'prior_trid'   => $checked['trid'],
+            ]);
+            $rows = [self::ADOPTED_META => $record, CadenceContentRequest::KEY_META => $key_id,
+                     CadenceContentRequest::META => $piece_id];
+            $written = [];
+            foreach ($rows as $meta => $value) {
+                if (!is_string($value) || add_post_meta($post_id, $meta, wp_slash($value), true) === false) {
+                    break;
+                }
+                $written[] = $meta;
             }
-            $written[] = $meta;
-        }
-        $landed = count($written) === count($rows);
-        wp_cache_delete($post_id, 'post_meta');
-        foreach ($rows as $meta => $value) {
-            $landed = $landed && get_post_meta($post_id, $meta, true) === $value;
-        }
-        if ($landed && $wpdb->query('COMMIT') !== false) {
-            return null;
+            $landed = count($written) === count($rows);
+            wp_cache_delete($post_id, 'post_meta');
+            foreach ($rows as $meta => $value) {
+                $landed = $landed && get_post_meta($post_id, $meta, true) === $value;
+            }
+            if ($landed && $wpdb->query('COMMIT') !== false) {
+                return null;
+            }
+        } catch (Throwable $e) {
+            $wpdb->query('ROLLBACK');
+            wp_cache_delete($post_id, 'post_meta');
+            throw $e;
         }
 
         // UNDO, newest row first, and stop at the first delete that fails so
@@ -278,7 +310,7 @@ final class CadenceAdoptRequest {
      * LET AN ADOPTED POST GO: remove the three rows, in the order
      * `_cadence_external_id`, `_cadence_key`, `_cadence_adopted`, and nothing
      * else. The record goes last, so a failure part-way leaves it and a retry
-     * is still a release. WPML relations are untouched.
+     * is still a release. Translation relations are untouched.
      *
      * @param array $body `piece_id`, `post_id`, `site`, `issued_at`.
      */
@@ -356,11 +388,11 @@ final class CadenceAdoptRequest {
      * @return array refusal, or {post: WP_Post, language: string}
      */
     private static function check_release(int $post_id, ?string $piece_id, ?string $key_id): array {
-        // ROW 5: without WPML the group check cannot run, and a release that
+        // ROW 5: without one plugin to ask, the group check cannot run, and a release that
         // cannot check refuses.
-        if (!has_filter('wpml_element_language_details') || !has_action('wpml_set_element_language_details')) {
+        if (!in_array(CadenceLanguages::backend(), [CadenceLanguages::WPML, CadenceLanguages::POLYLANG], true)) {
             return self::refuse('wpml_unavailable',
-                'nothing on this site implements the WPML translation-group hooks, so nothing can be released');
+                'this site must run exactly one translation plugin, WPML or Polylang, so nothing can be released');
         }
         // ROWS 6 AND 7, ONE GATE FOR A KEY: the post exists and carries an
         // adoption record naming this key. An absent post, a post with no
@@ -398,26 +430,23 @@ final class CadenceAdoptRequest {
         }
         // ROW 9.
         $element_type = 'post_' . $post->post_type;
-        $trid = CadenceLinkRequest::current_trid($post_id, $element_type);
-        $language = CadenceLinkRequest::current_language($post_id, $element_type);
-        if ($trid === false || $language === null) {
+        $language = CadenceLanguages::language_of($post_id, $element_type);
+        if ($language === null) {
             return self::refuse('group_unknown', sprintf(
-                'WPML reports no language for post %d; nothing was changed', $post_id));
+                'the site\'s translation plugin reports no language for post %d; nothing was changed', $post_id));
         }
         // ROW 10: alone in its group, counting drafts. Otherwise the group's
         // source would leave scope while the group persists.
-        if ($trid !== null) {
-            $outside = CadenceLinkRequest::members_outside_plan($trid, $element_type, [['post_id' => $post_id]]);
-            if ($outside === false) {
-                return self::refuse('group_unknown', sprintf(
-                    'WPML would not say which posts share post %d\'s translation group; nothing was changed',
-                    $post_id));
-            }
-            if ($outside !== []) {
-                return self::refuse('already_grouped', sprintf(
-                    'post %d has translations; remove it from its translation group first, then release it; '
-                    . 'nothing was changed', $post_id));
-            }
+        $outside = CadenceLanguages::siblings($post_id, $element_type);
+        if ($outside === false) {
+            return self::refuse('group_unknown', sprintf(
+                'the site\'s translation plugin would not say which posts share post %d\'s translation group; '
+                . 'nothing was changed', $post_id));
+        }
+        if ($outside !== []) {
+            return self::refuse('already_grouped', sprintf(
+                'post %d has translations; remove it from its translation group first, then release it; '
+                . 'nothing was changed', $post_id));
         }
         return ['post' => $post, 'language' => $language];
     }
@@ -483,7 +512,7 @@ final class CadenceAdoptRequest {
         }
         if (in_array('language', $own, true)
                 && (!is_string($body['language'] ?? null) || preg_match(self::LANGUAGE, $body['language']) !== 1)) {
-            return 'language is not a WPML language code';
+            return 'language is not written as a language code';
         }
         if (in_array('link', $own, true) && (!is_string($body['link'] ?? null) || trim($body['link']) === '')) {
             return 'link is not a non-blank string';
@@ -522,10 +551,16 @@ final class CadenceAdoptRequest {
                 'the request was signed for another site; nothing was read or written');
         }
         $at = self::issued_at($fields['issued_at']);
-        if ($at === null || abs(time() - $at) > self::WINDOW) {
+        $now = time();
+        if ($at === null || abs($now - $at) > self::WINDOW) {
             return self::refuse('adopt_expired', sprintf(
                 'issued_at is more than %d seconds from this site\'s clock; nothing was read or written',
                 self::WINDOW));
+        }
+        // ONCE: a captured body does not re-adopt after a release, nor re-read.
+        $spent = CadenceAttestation::spend($route, $fields, $now);
+        if ($spent !== null) {
+            return $spent;
         }
         return ['kid' => $attested['kid']];
     }
@@ -538,9 +573,9 @@ final class CadenceAdoptRequest {
     private static function check(int $post_id, string $piece_id, ?array $post_types, ?string $key_id,
                                   bool $preview): array {
         // ROW 5.
-        if (!has_filter('wpml_element_language_details') || !has_action('wpml_set_element_language_details')) {
+        if (!in_array(CadenceLanguages::backend(), [CadenceLanguages::WPML, CadenceLanguages::POLYLANG], true)) {
             return self::refuse('wpml_unavailable',
-                'nothing on this site implements the WPML translation-group hooks, so nothing can be adopted');
+                'this site must run exactly one translation plugin, WPML or Polylang, so nothing can be adopted');
         }
         // ROW 6: a key issued blank publishes anywhere and adopts nothing.
         if ($post_types === null || $post_types === []) {
@@ -562,7 +597,7 @@ final class CadenceAdoptRequest {
                 return self::refuse('post_already_identified', sprintf(
                     'post %d already carries a piece identity; nothing was written', $post_id));
             }
-            $language = CadenceLinkRequest::current_language($post_id, $element_type);
+            $language = CadenceLanguages::language_of($post_id, $element_type);
             return ['ok' => false, 'code' => 'adopt_repeat',
                     'reason' => sprintf('post %d is already adopted under this piece by this key', $post_id),
                     'report' => self::reply(false, $piece_id, ['post' => $post, 'language' => $language],
@@ -571,28 +606,28 @@ final class CadenceAdoptRequest {
         // ROW 13: this key's piece on another post. See `piece_elsewhere`.
         if (self::piece_elsewhere($piece_id, $post_id, $key_id)) {
             return self::refuse('adopt_piece_taken',
-                'this piece is already on another post this key published or adopted; nothing was written');
+                'this piece is already on another post this key created or adopted; nothing was written');
         }
         // ROW 14.
-        $trid = CadenceLinkRequest::current_trid($post_id, $element_type);
-        $language = CadenceLinkRequest::current_language($post_id, $element_type);
-        if ($trid === false || $language === null) {
+        $language = CadenceLanguages::language_of($post_id, $element_type);
+        if ($language === null) {
             return self::refuse('group_unknown', sprintf(
-                'WPML reports no language for post %d; nothing was written', $post_id));
+                'the site\'s translation plugin reports no language for post %d; nothing was written', $post_id));
         }
         // ROW 15: alone in its group, counting drafts.
-        if ($trid !== null) {
-            $outside = CadenceLinkRequest::members_outside_plan($trid, $element_type, [['post_id' => $post_id]]);
-            if ($outside === false) {
-                return self::refuse('group_unknown', sprintf(
-                    'WPML would not say which posts share post %d\'s translation group; nothing was written',
-                    $post_id));
-            }
-            if ($outside !== []) {
-                return self::refuse('already_grouped', sprintf(
-                    'post %d already has translations; nothing was written', $post_id));
-            }
+        $outside = CadenceLanguages::siblings($post_id, $element_type);
+        if ($outside === false) {
+            return self::refuse('group_unknown', sprintf(
+                'the site\'s translation plugin would not say which posts share post %d\'s translation group; '
+                . 'nothing was written', $post_id));
         }
+        if ($outside !== []) {
+            return self::refuse('already_grouped', sprintf(
+                'post %d already has translations; nothing was written', $post_id));
+        }
+        // Polylang's groups have no number, so its record holds null.
+        $trid = CadenceLanguages::backend() === CadenceLanguages::WPML
+            ? CadenceLinkRequest::current_trid($post_id, $element_type) : null;
         return ['post' => $post, 'trid' => $trid, 'language' => $language];
     }
 
@@ -605,7 +640,8 @@ final class CadenceAdoptRequest {
      *   scope asks `is_content_type` for viewability whatever the key names,
      *   which is stricter than the other routes and is what adopt requires;
      * - ROW 9: its status is in the allow-list, and it has no password;
-     * - ROW 10: it is not one of the site's own pages, compared as ints;
+     * - ROW 10: if its type is hierarchical, as `page` is, an administrator
+     *   has offered this post (`offered`), unless this key already holds it;
      * - ROW 11: it carries no Cadence row, or only this key's.
      *
      * The refusal is `adopt_post_out_of_scope` for every one of them, with
@@ -627,15 +663,44 @@ final class CadenceAdoptRequest {
                 || $post->post_password !== '') {
             return null;
         }
-        foreach (self::SITE_PAGES as $option) {
-            if ((int) get_option($option) === $post_id) {
-                return null;
-            }
+        // A POST THAT CARRIES A CADENCE ROW IS NEVER WRITTEN AGAIN, so the offer
+        // is not asked of it: this key's own answers as a repeat, or as already
+        // identified, after its offer is withdrawn too.
+        if (self::identified($post_id)) {
+            return self::mine($post_id, $key_id) ? $post : null;
         }
-        if (self::identified($post_id) && !self::mine($post_id, $key_id)) {
+        if (is_post_type_hierarchical($post->post_type) && !self::offered($post_id)) {
             return null;
         }
         return $post;
+    }
+
+    /** Whether posts of this type are adopted only once an administrator offers them. */
+    public static function needs_offer(string $type): bool {
+        return is_post_type_hierarchical($type) && CadenceKey::is_content_type($type, null);
+    }
+
+    /** Whether an administrator has offered this post for adoption. */
+    public static function offered(int $post_id): bool {
+        return get_post_meta($post_id, self::OFFERED_META, true) === (string) $post_id;
+    }
+
+    /**
+     * Offer a post for adoption, or withdraw the offer. The caller has shown
+     * `manage_options`. True when the post now stands as asked. A post whose
+     * type needs no offer is left alone. Withdrawing does not undo an adoption.
+     */
+    public static function set_offer(int $post_id, bool $offer): bool {
+        $post = get_post($post_id);
+        if (!$post instanceof WP_Post || !self::needs_offer($post->post_type)) {
+            return false;
+        }
+        if ($offer) {
+            update_post_meta($post_id, self::OFFERED_META, (string) $post_id);
+        } else {
+            delete_post_meta($post_id, self::OFFERED_META);
+        }
+        return self::offered($post_id) === $offer;
     }
 
     /** @return array{ok: false, code: string, reason: string} */
@@ -653,6 +718,12 @@ final class CadenceAdoptRequest {
         return is_string($key_id)
             && (get_post_meta($post_id, CadenceContentRequest::KEY_META, true) === $key_id
                 || self::adopted_by($post_id, $key_id));
+    }
+
+    /** `mine`, read past this request's cache: another adopt may have just written. */
+    private static function mine_now(int $post_id, ?string $key_id): bool {
+        wp_cache_delete($post_id, 'post_meta');
+        return self::mine($post_id, $key_id);
     }
 
     /** Whether the post's adoption record names this key. */
@@ -740,20 +811,20 @@ final class CadenceAdoptRequest {
      * `WP_Upgrader::create_lock` uses. `add_option` inserts with `ON DUPLICATE
      * KEY UPDATE`, so two callers would both succeed. A claim older than
      * `CLAIM_TTL` is from a request that died holding it, and is taken over.
+     * The value is the time, then the key that holds it.
      */
-    private static function claim(string $name, bool $retry = true): bool {
+    private static function claim(string $name, ?string $key_id, bool $retry = true): bool {
         global $wpdb;
         $got = $wpdb->query($wpdb->prepare(
             "INSERT IGNORE INTO `{$wpdb->options}` (`option_name`, `option_value`, `autoload`) VALUES (%s, %s, 'no')",
-            $name, (string) time()));
+            $name, time() . ' ' . $key_id));
         if ($got) {
             return true;
         }
         // THE TABLE, NOT `get_option`: a persistent object cache can hold this
         // name in `notoptions` from a read made before the claim was written,
         // and a crashed request's claim would then never be taken over.
-        $since = $wpdb->get_var($wpdb->prepare(
-            "SELECT `option_value` FROM `{$wpdb->options}` WHERE `option_name` = %s", $name));
+        $since = self::claim_value($name);
         if (!$retry || $since === null || (int) $since > time() - self::CLAIM_TTL) {
             return false;
         }
@@ -766,7 +837,19 @@ final class CadenceAdoptRequest {
         if ((int) $gone !== 1) {
             return false;
         }
-        return self::claim($name, false);
+        return self::claim($name, $key_id, false);
+    }
+
+    private static function claim_value(string $name): ?string {
+        global $wpdb;
+        return $wpdb->get_var($wpdb->prepare(
+            "SELECT `option_value` FROM `{$wpdb->options}` WHERE `option_name` = %s", $name));
+    }
+
+    /** The key holding a claim, or null when there is none to read. */
+    private static function claim_holder(string $name): ?string {
+        $held = strstr((string) self::claim_value($name), ' ');
+        return $held === false ? null : substr($held, 1);
     }
 
     private static function release_claims(array $names): void {

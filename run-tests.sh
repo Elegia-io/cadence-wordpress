@@ -25,7 +25,7 @@ if ! echo "${PHPUNIT_SHA256}  ${PHPUNIT_PHAR}" | sha256sum -c --quiet -; then
   exit 1
 fi
 
-exec $PODMAN run --rm --entrypoint php \
+exec $PODMAN run --rm --init --entrypoint php \
   -v "${HERE}:/p:ro,z" -w /p "$PHP_IMAGE" \
   /p/.phpunit.phar --bootstrap tests/bootstrap.php --do-not-cache-result --colors=never \
   --fail-on-empty-test-suite --fail-on-skipped --fail-on-incomplete --fail-on-risky "$@" tests

@@ -68,7 +68,7 @@ fi
 
 # WP-CLI in its own container, as the web server's user, on the same files.
 wp() {
-  $PODMAN run --rm --network "$name" --volumes-from "$name-wp" --user 33:33 "${wp_env[@]}" \
+  $PODMAN run --rm --init --network "$name" --volumes-from "$name-wp" --user 33:33 "${wp_env[@]}" \
     -v "$work:/lane:ro,z" "$CLI_IMAGE" wp "$@"
 }
 

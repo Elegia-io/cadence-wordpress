@@ -63,6 +63,9 @@ final class CadenceContentRequest {
      */
     public const CREATED_META = '_cadence_created';
 
+    /** The site's chosen category for new posts, a term id set on the settings screen; absent: WordPress's default. */
+    public const CATEGORY_OPTION = 'cadence_connector_category';
+
     /**
      * The statuses this endpoint places, and no others: NONE OF THEM IS LIVE.
      *
@@ -433,10 +436,41 @@ final class CadenceContentRequest {
         // so there is nothing here to disclose -- and gating it would leave a
         // pipeline unable to replace what it published without a capability
         // it does not need in order to publish.
+        $placed = self::placed($id, $element_type, $fields['language'], $multilingual, true);
+        // After the language is recorded: the category follows the post's.
+        self::file_in_chosen_category($id, $fields['post_type'], $element_type);
+
         return array_merge(self::attested($attested), ['ok' => true, 'created' => true, 'post_id' => $id,
-                             'report' => self::report($fields, $id, $unsupported,
-                                 self::placed($id, $element_type, $fields['language'], $multilingual, true))],
+                             'report' => self::report($fields, $id, $unsupported, $placed)],
                            CadenceRevision::answer($id));
+    }
+
+    /**
+     * Put a post this call created into the chosen category: under WPML or
+     * Polylang, into its translation in the language the site holds the post as.
+     * No choice, a deleted category or no translation leaves the post as
+     * WordPress filed it. No term is created.
+     */
+    private static function file_in_chosen_category(int $post_id, string $post_type, string $element_type): void {
+        $category = (int) get_option(self::CATEGORY_OPTION);
+        if ($category < 1 || !is_object_in_taxonomy($post_type, 'category')
+                || !term_exists($category, 'category')) {
+            return;
+        }
+        $backend = CadenceLanguages::backend();
+        if ($backend !== null) {
+            $language = CadenceLanguages::language_of($post_id, $element_type);
+            if ($language === null) {
+                return;
+            }
+            $category = $backend === CadenceLanguages::POLYLANG
+                ? (int) pll_get_term($category, $language)
+                // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WPML's own hook, which cannot carry this plugin's prefix.
+                : (int) apply_filters('wpml_object_id', $category, 'category', false, $language);
+        }
+        if ($category > 0) {
+            wp_set_object_terms($post_id, [$category], 'category');
+        }
     }
 
     /**

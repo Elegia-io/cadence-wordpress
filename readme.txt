@@ -4,7 +4,7 @@ Tags: rest-api, wpml, multilingual, drafts, translation
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.20.0
+Stable tag: 0.21.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -92,6 +92,12 @@ No. The connector refuses to create or replace a post while WPML's
 machine-translate each piece by itself. Switch the mode off in WPML first.
 
 == Changelog ==
+
+= 0.21.0 =
+* New setting under **Settings → Cadence Connector**: the category new posts
+  go into. On a WPML or Polylang site a post goes into that category's
+  translation in its own language; where there is none, and when nothing is
+  chosen, WordPress's default category applies, as before.
 
 = 0.20.0 =
 * Polylang (free, 3.9 or later) is supported: a piece can be placed
@@ -277,6 +283,9 @@ machine-translate each piece by itself. Switch the mode off in WPML first.
   publishes a type no longer links it either.
 
 == Upgrade Notice ==
+
+= 0.21.0 =
+Adds an optional setting for the category new posts go into. Nothing changes until you choose one.
 
 = 0.20.0 =
 Adds Polylang. Without WPML or Polylang, a piece must now be in the site's language. Pages must be offered before adoption. Keys no longer work on post types without a title, editor or public view. A retranslate needs InnoDB.

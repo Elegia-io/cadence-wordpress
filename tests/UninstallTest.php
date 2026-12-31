@@ -8,7 +8,7 @@ final class UninstallTest extends TestCase {
 
     public function test_uninstall_removes_only_what_this_plugin_wrote(): void {
         WpStub::reset();
-        $ours = ['cadence_connector_keys', 'cadence_adopt_post_12',
+        $ours = ['cadence_connector_keys', 'cadence_connector_category', 'cadence_adopt_post_12',
                  'cadence_adopt_piece_' . str_repeat('a', 32), 'cadence_spent_' . str_repeat('b', 64),
                  '_transient_cadence_connector_issued_3', '_transient_timeout_cadence_connector_released_3'];
         $theirs = ['cadence_theme_color', 'cadence_connector_keys_backup', 'cadence_adopt_post_notes',

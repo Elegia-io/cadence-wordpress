@@ -275,6 +275,13 @@ final class CadenceAdmin {
         $id = sanitize_text_field((string) ($post['id'] ?? ''));
         if ($do === 'revoke') {
             CadenceKey::revoke($id);
+        } elseif ($do === 'category') {
+            $category = absint($post['category'] ?? 0);
+            if ($category > 0) {
+                update_option(CadenceContentRequest::CATEGORY_OPTION, $category, false);
+            } else {
+                delete_option(CadenceContentRequest::CATEGORY_OPTION);
+            }
         } elseif ($do === 'attest') {
             // THE ONLY WAY A VERIFYING KEY EVER GETS ONTO THIS SITE, and it is
             // a human pasting it behind `manage_options`. There is no upload
@@ -452,6 +459,7 @@ final class CadenceAdmin {
             echo '</td></tr>';
         }
         echo '</tbody></table>';
+        self::category_form();
         self::attestation_forms();
         echo '<h2>Issue a key</h2>';
         echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">';
@@ -479,6 +487,38 @@ final class CadenceAdmin {
                 . esc_html($capability) . '</label></p>';
         }
         echo '<p><button class="button button-primary">Issue</button></p></form></div>';
+    }
+
+    /** The one site-wide setting: the category new posts go into. */
+    private static function category_form(): void {
+        echo '<h2>Category for new posts</h2>';
+        echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">';
+        wp_nonce_field(self::ACTION);
+        echo '<input type="hidden" name="action" value="' . esc_attr(self::ACTION) . '">';
+        echo '<input type="hidden" name="do" value="category">';
+        echo '<p>';
+        // ALWAYS THE DEFAULT LANGUAGE'S CATEGORIES, whatever the admin bar says:
+        // in another language's list the saved one is missing, the select shows
+        // "default", and Save would clear the choice.
+        $args = ['name' => 'category', 'taxonomy' => 'category', 'hide_empty' => false,
+            'hierarchical' => true, 'show_option_none' => 'WordPress default category', 'option_none_value' => '0',
+            'selected' => (int) get_option(CadenceContentRequest::CATEGORY_OPTION)];
+        $backend = CadenceLanguages::backend();
+        if ($backend === CadenceLanguages::POLYLANG) {
+            $args['lang'] = pll_default_language();
+        } elseif ($backend === CadenceLanguages::WPML) {
+            // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WPML's own hook, which cannot carry this plugin's prefix.
+            do_action('wpml_switch_language', apply_filters('wpml_default_language', null));
+        }
+        wp_dropdown_categories($args);
+        if ($backend === CadenceLanguages::WPML) {
+            // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WPML's own hook; null restores the request's language.
+            do_action('wpml_switch_language', null);
+        }
+        echo ' <button class="button">Save</button></p>';
+        echo '<p><em>Posts Cadence creates from now on go into this category. On a WPML or Polylang site, into '
+            . 'its translation in the post\'s language; where it has none, WordPress\'s default applies. '
+            . 'Existing posts are not changed.</em></p></form>';
     }
 
     /**

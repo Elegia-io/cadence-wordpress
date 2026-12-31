@@ -1467,6 +1467,11 @@ function wp_nonce_url(string $url, $action = -1, string $name = '_wpnonce'): str
     return add_query_arg([$name => 'stub-nonce'], $url);
 }
 
+function wp_dropdown_categories(array $args = []): string {
+    echo '<select name="' . ($args['name'] ?? 'cat') . '"></select>';
+    return '';
+}
+
 function wp_dropdown_users(array $args = []): ?string {
     $html = '<select name="' . ($args['name'] ?? 'user') . '"></select>';
     if ($args['echo'] ?? true) {

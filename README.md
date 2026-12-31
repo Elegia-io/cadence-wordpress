@@ -43,8 +43,8 @@ This plugin exposes an endpoint that writes that relationship through WPML's own
   - Free Polylang does not let two languages share a slug.
   - The language in a URL directory (`/de/...`) is tested; a subdomain or a
     domain per language is not.
-  - No categories or tags are assigned. A new post left on the site's default
-    category is moved to that category's translation, where one exists.
+  - No tags are assigned. A new post left on the site's default category is
+    moved to that category's translation, where one exists.
   - On a site declared monolingual, `/content` places only the default language
     (others are refused as `polylang_language_not_default`). A post type
     Polylang does not translate is created with `placed: []`.
@@ -55,6 +55,18 @@ refused. Each language code sent must equal the code the plugin uses on the site
 (`it`, `pt-br`). With neither WPML nor Polylang, `/content` places only the
 language of the site's locale (`de` on `de_DE`) and refuses any other as
 `unsupported_language`, whatever other multilingual plugin is active.
+
+## Category for new posts
+
+**Settings → Cadence Connector** has one site-wide choice, **Category for new
+posts** (default: WordPress's default category). It applies only when the
+connector creates a post of a type that has categories. A repeat, a replace, an
+adoption and a link leave categories as they are.
+
+With WPML or Polylang the post goes into the chosen category's translation in
+its own language. Where that translation does not exist, or the chosen category
+has been deleted, the post is filed as if nothing were chosen. No category is
+created.
 
 ## Installing
 
@@ -95,7 +107,7 @@ private update server is then built as a reviewed security change.
 ### Deleting the plugin
 
 Deleting it from wp-admin removes what it keeps in the options table: the
-connector keys, the adoption claims, the spent-confirmation ledger and its
+connector keys, the chosen category, the adoption claims, the spent-confirmation ledger and its
 short-lived notices, on every site of a network. It also withdraws every page
 offered to Cadence. Deactivating removes nothing.
 

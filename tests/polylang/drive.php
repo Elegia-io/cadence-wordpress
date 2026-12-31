@@ -50,6 +50,7 @@ final class PolylangLane {
             'read by a translated URL'                                 => 'read',
             'adopt, rewrite and release'                               => 'adopt',
             'delete a linked draft, then an unlinked one'              => 'delete',
+            'the chosen category, in the post\'s language'            => 'chosen_category',
         ];
         $passed = 0;
         $n = 0;
@@ -225,6 +226,24 @@ final class PolylangLane {
         $this->same('status of the linked note', 'draft', get_post_status($notes['it']));
         $done = $this->send('a', '/content/delete', ['piece_id' => 'off-none', 'post_id' => $notes['none']]);
         $this->same('note trashed', 'trash', $done['post_status'] ?? $done);
+    }
+
+    private function chosen_category(): void {
+        $terms = [];
+        foreach (['en', 'it'] as $code) {
+            $terms[$code] = (int) wp_insert_term('Chosen ' . $code, 'category')['term_id'];
+            pll_set_term_language($terms[$code], $code);
+        }
+        pll_save_term_translations($terms);
+        update_option(CadenceContentRequest::CATEGORY_OPTION, $terms['en']);
+        $ids = $this->publish_each('chosen', ['en', 'it', 'de']);
+        delete_option(CadenceContentRequest::CATEGORY_OPTION);
+        foreach ($terms as $code => $term) {
+            $this->same("category of $code", [$term], wp_get_post_categories($ids[$code]));
+        }
+        // No German translation of the choice: German's default category, as when unset.
+        $this->same('category of de', [(int) pll_get_term((int) get_option('default_category'), 'de')],
+            wp_get_post_categories($ids['de']));
     }
 
     // ---- sending ---------------------------------------------------------
